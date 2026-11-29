@@ -1,6 +1,9 @@
 package db
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // adversarial_review.go
 //
@@ -98,4 +101,43 @@ func (d *DB) ApplyAdversarialReview(ctx context.Context, id int64, status string
 		return found, err
 	}
 	return found, nil
+}
+
+// ParseReviewOutcome 从独立 Review Agent 的回复文本解析出对抗评审结论
+// （agree / disagree / inconclusive）与原因。设计为可单测纯函数。
+//
+// 解析优先级（保守起见，否定/质疑优先——歧义时宁可偏向「打回重验」这一只降不升
+// 的安全动作）：先匹配 disagree（质疑成立），再 match agree（认可），最后 match
+// inconclusive（无法定论）。无法解析时返回 ("", 全文)，由调用方保守处置。
+func ParseReviewOutcome(text string) (outcome, reason string) {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return "", ""
+	}
+	low := strings.ToLower(s)
+	// 明确否定/质疑优先（最保守）。"不同意"须先于"同意"匹配（子串包含）。
+	for _, kw := range []string{
+		"disagree", "不同意", "不认可", "不赞同", "质疑成立", "质疑", "反对", "打回",
+		"推翻", "驳回", "不成立", "reject",
+	} {
+		if strings.Contains(low, kw) {
+			return ReviewOutcomeDisagree, s
+		}
+	}
+	for _, kw := range []string{
+		"agree", "认可", "同意", "赞成", "赞同", "采纳", "支持定性", "确认成立", "成立",
+	} {
+		if strings.Contains(low, kw) {
+			return ReviewOutcomeAgree, s
+		}
+	}
+	for _, kw := range []string{
+		"inconclusive", "无法定论", "证据不足", "无法判断", "无法确定", "不确定",
+		"存疑", "无法确认", "无法给出", "待定",
+	} {
+		if strings.Contains(low, kw) {
+			return ReviewOutcomeInconclusive, s
+		}
+	}
+	return "", s
 }

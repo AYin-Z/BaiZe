@@ -179,3 +179,35 @@ func createAdversarialFinding(t *testing.T, s *Server, status string) int64 {
 func itoa(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
+
+// TestReviewAgentPrompt 纯函数：prompt 应包含漏洞证据链四要素与待定性，并要求首行 verdict。
+func TestReviewAgentPrompt(t *testing.T) {
+	f := &db.DBFinding{
+		ID: 42, Name: "测试注入", Severity: db.SeverityHigh, VulnClass: "sqli",
+		Status: db.FindingPending, EvidenceGrade: db.EvidenceGradeSelfClaim,
+		Summary: "参数未过滤直达 SQL", TriggerPoint: "h.go:1", DataFlow: "a -> db",
+		ReproConditions: "POST /q with id=1'", Impact: "拖库",
+	}
+	p := reviewAgentPrompt(f, db.FindingConfirmed)
+	for _, want := range []string{"42", "测试注入", "sqli", "参数未过滤直达 SQL", "a -> db", "POST /q with id=1'", "拖库", "proposed_status = confirmed", "agree", "disagree", "inconclusive"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt missing %q", want)
+		}
+	}
+	if !strings.Contains(p, "对抗式评审") {
+		t.Error("prompt should cite 对抗式评审")
+	}
+}
+
+// TestAdversarialExecutorNilDB 不依赖 DB：nil pg 时执行器直接报错（守卫），不 panic。
+func TestAdversarialExecutorNilDB(t *testing.T) {
+	s := &Server{}
+	exec := s.newAdversarialExecutor("https://peer/a2a", "tok", "reviewer")
+	_, _, err := exec(t.Context(), 1, db.FindingConfirmed)
+	if err == nil {
+		t.Fatal("nil pg should error, not panic")
+	}
+	if !strings.Contains(err.Error(), "db 未就绪") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

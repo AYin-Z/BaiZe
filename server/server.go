@@ -223,6 +223,13 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		authTokenVer: defaultAuthTokenVersion}
 	m.SetTaskControlMutex(&s.concMu)
 	s.initSideQuestions()
+	// 对抗评审（Swarm「验=对抗式评审」）：若配置了独立 Review Agent 网关（env），
+	// 挂真实 A2A 执行器，/adversarial-review/run 端点即可端到端触发；未配置则保持
+	// nil，该端点返回 409 提示先在 peer 侧配置。
+	if gw := strings.TrimSpace(os.Getenv("ARTEX_REVIEW_AGENT_GATEWAY")); gw != "" {
+		s.adversarialExecutor = s.newAdversarialExecutor(gw,
+			os.Getenv("ARTEX_REVIEW_AGENT_TOKEN"), os.Getenv("ARTEX_REVIEW_AGENT_NAME"))
+	}
 	// skill 正文解析器（供应链安全审计 §2.1）：Guard 用它把 skill 正文对用户
 	// deny 规则跑一遍。skillDir 固定，注册一次即可。
 	SetSkillContentProbe(skillContentFromDisk(skillDir))

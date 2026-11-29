@@ -58,3 +58,31 @@ func TestValidReviewOutcomeAndDisposition(t *testing.T) {
 		t.Error("unknown disposition should be invalid")
 	}
 }
+
+func TestParseReviewOutcome(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"english agree", "agree: 证据链完整，认可定性", ReviewOutcomeAgree},
+		{"english disagree", "disagree: 证据不足，不可复现", ReviewOutcomeDisagree},
+		{"english inconclusive", "inconclusive: 无法定论", ReviewOutcomeInconclusive},
+		{"chinese agree", "认可：证据链完整", ReviewOutcomeAgree},
+		{"chinese agree 同意", "我同意该定性，证据充分", ReviewOutcomeAgree},
+		{"chinese disagree 质疑", "质疑成立：不可复现", ReviewOutcomeDisagree},
+		{"chinese disagree 反对", "反对，这是误报", ReviewOutcomeDisagree},
+		{"chinese 不同意 guard", "不同意，结论不成立", ReviewOutcomeDisagree},
+		{"chinese 打回", "打回重验", ReviewOutcomeDisagree},
+		{"chinese inconclusive", "无法定论，证据不足", ReviewOutcomeInconclusive},
+		{"chinese 存疑", "存疑，需人工复核", ReviewOutcomeInconclusive},
+		{"empty", "", ""},
+		{"no marker", "这是一段无关的回复，没有结论词", ""},
+	}
+	for _, c := range cases {
+		got, _ := ParseReviewOutcome(c.text)
+		if got != c.want {
+			t.Errorf("%s: outcome=%q want %q (text=%q)", c.name, got, c.want, c.text)
+		}
+	}
+}
