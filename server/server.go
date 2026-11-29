@@ -87,6 +87,11 @@ type Server struct {
 	// (a local Bot turn via chatAgentRef); tests inject a stub to run task/send
 	// end-to-end without an LLM connection.
 	a2aExecOverride a2a.TaskExecutor
+	// adversarialExecutor, when set, runs an independent Review Agent (typically
+	// over A2A to a peer gateway) to contest a proposed finding disposition for
+	// the /adversarial-review/run endpoint. Production wiring configures it from
+	// peer/group state; tests inject a stub to run without an LLM connection.
+	adversarialExecutor adversarialExecutor
 	// llmProv is the fully-decorated global provider (recorder + failover chain)
 	// installed by applyLLM. Task routers use it after an explicit chain is cleared.
 	llmProv   llm.Provider
@@ -1051,6 +1056,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/exploration/findings/{id}/retests", s.startFindingRetest)
 	mux.HandleFunc("PATCH /api/exploration/findings/{id}", s.patchFinding)
 	mux.HandleFunc("POST /api/exploration/findings/batch-status", s.batchFindingStatus)
+	mux.HandleFunc("POST /api/exploration/findings/{id}/adversarial-review", s.adversarialReview)
+	mux.HandleFunc("POST /api/exploration/findings/{id}/adversarial-review/run", s.adversarialReviewRun)
 	mux.HandleFunc("DELETE /api/exploration/findings/{id}", s.deleteFinding)
 	mux.HandleFunc("GET /api/exploration/intents", s.intents)
 	mux.HandleFunc("GET /api/exploration/graph", s.explorationGraph)

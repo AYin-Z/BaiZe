@@ -1295,17 +1295,30 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		// (1) 投机/未证实措辞（"预计可能""尚未发现在野利用""暂无公开 PoC"等）→ severity
 		//     封顶 medium，防止把预测/辟谣当高危确证；grade 已由 ModelEvidenceGrade 保守化。
 		// (2) 多 CVE 综述/汇总且未点名本漏洞 → 拒绝：综述不是单个漏洞的确认发现，会串烧信号。
-		var guardNote string
+		// (3) 三阶段链路分析（借深盾 threat-detect→clue-analysis→result-verify，见
+		//     db/evidence_chain.go）：把 report_finding 从「一次报告」升级为
+		//     「候选威胁点→漏洞线索→可信结论」多阶段判据。阶段3「结果验证」
+		//     （安全控制核查）此前缺失：未提及框架防护/安全封装/防护机制的
+		//     自报高危 → 保守降 medium（证据不足以称「已可信结论」）；阶段1/2 缺失
+		//     仅提示，容忍黑盒/无源码场景，不硬性拒绝。
+		var guardNotes []string
 		specText := strings.Join([]string{a.Summary, a.Evidence, a.Name}, " ")
 		if db.IsSpeculative(specText) {
 			if a.Severity == "critical" || a.Severity == "high" {
 				a.Severity = "medium"
-				guardNote = "[准入守卫] 检测到投机/未证实措辞（" + strings.Join(db.SpeculativeMarkers(specText), "/") + "），severity 已降为 medium；待独立验证后再升级。"
+				guardNotes = append(guardNotes, "[准入守卫] 检测到投机/未证实措辞（"+strings.Join(db.SpeculativeMarkers(specText), "/")+"），severity 已降为 medium；待独立验证后再升级。")
 			}
 		}
 		if db.IsMultiCVESummary(specText) {
 			return actool.Errorf("report_finding 不接受多 CVE 综述/汇总（综述不是单个漏洞的确认发现，会串烧信号）。请针对具体漏洞单独上报，不要用「本周 N 个 CVE 汇总」当发现。"), nil
 		}
+		chain := db.ValidateEvidenceChain(a.TriggerPoint, a.DataFlow, a.ReproConditions, a.Impact, a.Evidence)
+		var chainNotes []string
+		a.Severity, chainNotes = db.ApplyEvidenceChainGuard(a.Severity, chain)
+		if len(chainNotes) > 0 {
+			guardNotes = append(guardNotes, "[三阶段链路分析] "+strings.Join(chainNotes, "；"))
+		}
+		guardNote := strings.Join(guardNotes, "\n")
 		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), TriggerPoint: a.TriggerPoint, DataFlow: a.DataFlow, ReproConditions: a.ReproConditions, Impact: a.Impact}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
