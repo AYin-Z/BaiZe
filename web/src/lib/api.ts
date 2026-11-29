@@ -9,6 +9,8 @@ import { mockHandle, mockTaskFileURL } from "@/lib/mock/handler";
 import type {
   ActiveFindingRetest,
   Activity,
+  AdversarialOutcome,
+  AdversarialReviewResult,
   Agent,
   AgentDetail,
   AgentTrigger,
@@ -333,7 +335,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
     if (
       r.status === 401 &&
       !signal?.aborted &&
-      !!token &&
+      token &&
       isSessionInvalidCode(code) &&
       !isAuthEndpoint(path) &&
       typeof window !== "undefined"
@@ -1124,6 +1126,19 @@ export const api = {
   // 批量更新多个漏洞的处置状态（复核队列批量确认/驳回），返回实际更新的条数。
   batchFindingStatus: (ids: string[], status: FindingStatus) =>
     post<{ updated: number }>(`/exploration/findings/batch-status`, { ids, status }),
+  // Swarm 对抗评审：发起独立 Review Agent 质疑（/run 端到端触发，未配置→409）。
+  adversarialReviewRun: (id: string, proposedStatus: FindingStatus, reason?: string) =>
+    post<AdversarialReviewResult>(`/exploration/findings/${encodeURIComponent(id)}/adversarial-review/run`, {
+      proposed_status: proposedStatus,
+      reason,
+    }),
+  // Swarm 对抗评审：直接提交一次 Review Agent 质疑结果（不触发 Agent，人工录入结论）。
+  adversarialReview: (id: string, outcome: AdversarialOutcome, proposedStatus: FindingStatus, reason?: string) =>
+    post<AdversarialReviewResult>(`/exploration/findings/${encodeURIComponent(id)}/adversarial-review`, {
+      outcome,
+      proposed_status: proposedStatus,
+      reason,
+    }),
   setFindingSeverity: (id: string, severity: Severity) => patch<Finding>(`/exploration/findings/${id}`, { severity }),
   // 一次保存漏洞的名称/类别/严重等级(发现列表行内编辑用),只传出现的字段。
   updateFinding: (

@@ -39,8 +39,19 @@ export function ReviewQueueCard() {
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState("");
+  // Swarm 对抗评审：逐条发起 Review Agent 质疑，聚合展示结果。
+  const [reviewBusy, setReviewBusy] = React.useState(false);
+  const [reviewResults, setReviewResults] = React.useState<
+    { name: string; outcome: string; disposition: string; detail: string }[]
+  >([]);
 
   const handleId = (f: Finding) => f.finding_id ?? f.id;
+
+  // Swarm 对抗评审：verdict / 处置的中文标签（展示用）。
+  const outcomeLabel = (o: string) =>
+    (({ agree: "认可", disagree: "质疑", inconclusive: "无法定论" }) as Record<string, string>)[o] ?? "—";
+  const dispLabel = (d: string) =>
+    (({ adopt: "采纳", retest: "打回重验", hold: "待人工" }) as Record<string, string>)[d] ?? d;
 
   const load = React.useCallback(async () => {
     try {
@@ -119,6 +130,54 @@ export function ReviewQueueCard() {
       setNotice(`批量操作失败：${String(e)}`);
     } finally {
       setBusy(false);
+      setLoading(false);
+    }
+  };
+
+  // Swarm「验=对抗式评审」：对选中项逐条发起独立 Review Agent 质疑（/run），
+  // 聚合展示处置结果。409（未配置 Review Agent 网关）给出明确提示。
+  const adversarialReviewSelected = async () => {
+    if (selected.size === 0 || reviewBusy) return;
+    setReviewBusy(true);
+    setNotice("");
+    setReviewResults([]);
+    try {
+      const items = selfClaim.filter((f) => selected.has(handleId(f)));
+      const results: { name: string; outcome: string; disposition: string; detail: string }[] = [];
+      let adopt = 0;
+      let retest = 0;
+      let hold = 0;
+      for (const f of items) {
+        const id = handleId(f);
+        const name = f.name || f.vulnclass || f.summary || `#${id}`;
+        try {
+          const res = await api.adversarialReviewRun(id, "confirmed");
+          if (res.disposition === "adopt") adopt += 1;
+          else if (res.disposition === "retest") retest += 1;
+          else hold += 1;
+          results.push({ name, outcome: res.outcome, disposition: res.disposition, detail: res.reason });
+        } catch (e) {
+          const msg = String(e);
+          hold += 1;
+          results.push({
+            name,
+            outcome: "",
+            disposition: "hold",
+            detail: msg.includes("未配置对抗评审")
+              ? "未配置 Review Agent 网关（需设 ARTEX_REVIEW_AGENT_GATEWAY）"
+              : msg,
+          });
+        }
+      }
+      setReviewResults(results);
+      setNotice(`对抗评审完成：采纳 ${adopt} / 打回重验 ${retest} / 待人工 ${hold}`);
+      setSelected(new Set());
+      setLoading(true);
+      await load();
+    } catch (e) {
+      setNotice(`对抗评审失败：${String(e)}`);
+    } finally {
+      setReviewBusy(false);
       setLoading(false);
     }
   };
@@ -224,9 +283,34 @@ export function ReviewQueueCard() {
                 >
                   {busy ? "处理中…" : "批量驳回"}
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-violet-300/60 text-violet-700 hover:bg-violet-50 dark:border-violet-500/40 dark:text-violet-300"
+                  disabled={selected.size === 0 || busy || reviewBusy}
+                  onClick={() => void adversarialReviewSelected()}
+                  title="发起独立 Review Agent 对抗式评审，质疑待定性结论"
+                >
+                  {reviewBusy ? "评审中…" : "对抗评审"}
+                </Button>
               </div>
             </div>
             {notice ? <p className="mt-2 text-xs text-muted-foreground">{notice}</p> : null}
+            {reviewResults.length > 0 ? (
+              <ul className="mt-2 space-y-1 border-t pt-2 text-xs">
+                {reviewResults.map((r, i) => (
+                  <li key={i} className="text-muted-foreground">
+                    <span className="font-medium text-foreground">{r.name}</span> →{" "}
+                    {r.outcome ? outcomeLabel(r.outcome) : "—"} / {dispLabel(r.disposition)}
+                    {r.detail ? (
+                      <span className="block truncate" title={r.detail}>
+                        {r.detail}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         )}
       </CardContent>

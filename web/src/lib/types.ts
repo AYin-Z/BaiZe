@@ -571,6 +571,22 @@ export type FindingStatus =
   | "duplicate"
   | "risk_accepted";
 
+// Swarm 对抗评审（「验=对抗式评审：用另一个 Agent 质疑结论」）：Review Agent 的
+// 质疑结果与处置结果。
+export type AdversarialOutcome = "agree" | "disagree" | "inconclusive";
+export type AdversarialDisposition = "adopt" | "retest" | "hold";
+
+export interface AdversarialReviewResult {
+  finding_id: number;
+  outcome: AdversarialOutcome;
+  disposition: AdversarialDisposition;
+  final_status: FindingStatus;
+  reset_grade: boolean;
+  reason: string;
+  applied: boolean;
+  reviewer_reason: string;
+}
+
 // FindingAsset 是一个漏洞绑定的资产(已在后端预渲染 label)。
 export interface FindingAsset {
   id: string;
