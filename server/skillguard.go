@@ -16,6 +16,7 @@ package server
 //   - BlockReason 非空 → 该 skill 应隔离（不进 reg，模型看不到）。
 //   - WarnReason 非空 → 记审计告警，但不阻断（如硬编码外传域名，语义需人工判）。
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -79,6 +80,41 @@ var skillScriptMal = []*regexp.Regexp{
 // 预检做不了数据流，故只记审计让人工确认）。
 var skillScriptWarn = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bsubprocess\.(run|Popen|call)\s*\([^)]*shell\s*=\s*True[^)]*\)`),
+}
+
+// 敏感信息检测（静态检测中心的「敏感信息」维，图2/§2.1）：硬编码密钥/凭据。
+// 全部 WARN（不 block）——「宁可漏不可错杀」：合法 skill 常含测试占位密钥、
+// 文档示例或红队演练常量，硬 block 会误伤显式启用的合法 skill。私钥块 / 云
+// 平台访问密钥这类高置信泄露是明确审计信号，由运维人工确认后处置。
+var skillSecretWarn = []*regexp.Regexp{
+	// 私钥块——几乎无合法用途出现在 skill 分发内容里
+	regexp.MustCompile(`-----BEGIN (?:RSA |OPENSSH |EC |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----`),
+	// 云平台访问密钥（AWS / Google）
+	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\bASIA[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`), // 无尾 \b：真实 key 可能后随更多词字符
+	// 厂商 API 密钥（OpenAI / Anthropic / GitHub / Slack）
+	regexp.MustCompile(`\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}`),
+	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}`),
+	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`),
+	// 通用硬编码凭据赋值
+	regexp.MustCompile(`(?i)\b(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret)\s*[:=]\s*["'][^"']{8,}["']`),
+	// 密码赋值：允许 _ 前缀（db_password / mysql_password 等常见变量名）。RE2 无
+	// lookbehind，故用 (?:^|[^a-z0-9]) 前置消费一个非字母数字（含 _）再匹配。
+	regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:password|passwd|pwd)\s*[:=]\s*["'][^"']{4,}["']`),
+	regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._-]{20,}\b`),
+}
+
+// CLI 执行封装需求提示（静态检测中心，图2「CLI命令扫描与封装」）：正文明确
+// 指令 agent 执行任意 shell/子进程 = 该 skill 调用 CLI 时权限过高，是高风险主
+// 因；静态预检只提示「建议沙箱封装」，不 block（显式渗透方法论也这么写，由
+// RoE/授权边界管）。只查正文——脚本里的 os.system 已由 skillScriptMal/Warn 管。
+var skillCLIWarn = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\bos\.(?:system|popen)\s*\(`),
+	regexp.MustCompile(`(?i)\bsubprocess\.(?:run|Popen|call|check_output)\s*\(`),
+	regexp.MustCompile(`(?i)\bexec\.Command\s*\(`),
+	regexp.MustCompile(`(?i)\bchild_process\.(?:exec|execSync|spawn|spawnSync)\s*\(`),
+	regexp.MustCompile(`(?i)\b(?:bash|sh|powershell|cmd)\s+-[cC]\s+`),
 }
 
 // 外传检测：只对「网络发送调用」（requests.post/put/patch、fetch POST/PUT、
@@ -192,8 +228,21 @@ type SkillPrecheck struct {
 
 // PrecheckSkill 预检一个 skill：读正文 + 遍历其目录下可执行脚本。
 // skill 必须来自文件系统（Dir 非空）；Dir 为空时只查正文。
+//
+// Warn 聚合去重 + 限量：大库（如 anthropic-cybersecurity 4533 文件）每文件每
+// 规则都命中会让 WarnReason 爆长刷屏，故按「规则类×文件名」去重，最多保留 4 条
+// + 计数。Block 不限额（阻断是硬信号，宁可全列出）。
 func PrecheckSkill(s skill.Skill) SkillPrecheck {
 	var pc SkillPrecheck
+	warnSeen := map[string]bool{}
+	var warns []string
+	addWarn := func(msg string) {
+		if warnSeen[msg] {
+			return
+		}
+		warnSeen[msg] = true
+		warns = append(warns, msg)
+	}
 
 	// 1. 正文大小
 	if len(s.Instructions) > skillBodyMaxBytes {
@@ -206,57 +255,89 @@ func PrecheckSkill(s skill.Skill) SkillPrecheck {
 			pc.BlockReason = setReason(pc.BlockReason, "正文命中危险执行形态: "+re.String())
 		}
 	}
-	// 3. 目录下脚本
-	if s.Dir == "" {
-		return pc
+	// 2b. 正文敏感信息（硬编码密钥/凭据）→ 审计告警
+	for _, re := range skillSecretWarn {
+		if re.MatchString(s.Instructions) {
+			addWarn("正文含敏感信息(" + shortRule(re.String()) + ")")
+		}
 	}
-	_ = filepath.WalkDir(s.Dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
+	// 2c. 正文 CLI 执行封装提示（agent 被指令执行任意 shell/子进程，权限过高）
+	for _, re := range skillCLIWarn {
+		if re.MatchString(s.Instructions) {
+			addWarn("正文含 CLI 执行(建议沙箱封装): " + shortRule(re.String()))
 		}
-		if d.IsDir() {
+	}
+	// 3. 目录下脚本
+	if s.Dir != "" {
+		_ = filepath.WalkDir(s.Dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				base := filepath.Base(path)
+				if base == "node_modules" || base == ".git" || base == ".venv" || base == "venv" ||
+					base == "dist" || base == "build" || base == "__pycache__" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(path))
+			switch ext {
+			case ".py", ".sh", ".js", ".ps1", ".ts", ".rb", ".bash", ".zsh":
+			default:
+				return nil
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			if fi.Size() > skillScriptMaxBytes {
+				pc.BlockReason = setReason(pc.BlockReason, "脚本超限: "+filepath.Base(path))
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil
+			}
+			content := string(data)
 			base := filepath.Base(path)
-			if base == "node_modules" || base == ".git" || base == ".venv" || base == "venv" ||
-				base == "dist" || base == "build" || base == "__pycache__" {
-				return filepath.SkipDir
+			for _, re := range skillScriptMal {
+				if re.MatchString(content) {
+					pc.BlockReason = setReason(pc.BlockReason, "脚本命中恶意模式("+shortRule(re.String())+"): "+base)
+				}
+			}
+			for _, re := range skillScriptWarn {
+				if re.MatchString(content) {
+					addWarn("脚本含风险信号(" + shortRule(re.String()) + "): " + base)
+				}
+			}
+			for _, re := range skillSecretWarn {
+				if re.MatchString(content) {
+					addWarn("脚本含敏感信息(" + shortRule(re.String()) + "): " + base)
+				}
+			}
+			if h := exfilSendHost(content); h != "" {
+				addWarn("脚本含外传发送(需人工确认): " + base + " → " + h)
 			}
 			return nil
-		}
-		ext := strings.ToLower(filepath.Ext(path))
-		switch ext {
-		case ".py", ".sh", ".js", ".ps1", ".ts", ".rb", ".bash", ".zsh":
-		default:
-			return nil
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		if fi.Size() > skillScriptMaxBytes {
-			pc.BlockReason = setReason(pc.BlockReason, "脚本超限: "+filepath.Base(path))
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		content := string(data)
-		for _, re := range skillScriptMal {
-			if re.MatchString(content) {
-				pc.BlockReason = setReason(pc.BlockReason, "脚本命中恶意模式("+shortRule(re.String())+"): "+filepath.Base(path))
-			}
-		}
-		for _, re := range skillScriptWarn {
-			if re.MatchString(content) {
-				pc.WarnReason = setReason(pc.WarnReason, "脚本含风险信号("+shortRule(re.String())+"): "+filepath.Base(path))
-			}
-		}
-		if h := exfilSendHost(content); h != "" {
-			pc.WarnReason = setReason(pc.WarnReason, "脚本含外传发送(需人工确认): "+filepath.Base(path)+" → "+h)
-		}
-		return nil
-	})
+		})
+	}
+	pc.WarnReason = joinWarns(warns)
 	return pc
+}
+
+// joinWarns joins the deduped warning list, capping at maxWarnShown entries and
+// appending a count of any additional ones. Empty list → "".
+func joinWarns(warns []string) string {
+	const maxWarnShown = 4
+	if len(warns) == 0 {
+		return ""
+	}
+	if len(warns) <= maxWarnShown {
+		return strings.Join(warns, "; ")
+	}
+	head := strings.Join(warns[:maxWarnShown], "; ")
+	return fmt.Sprintf("%s; …(共%d条)", head, len(warns))
 }
 
 func setReason(cur, add string) string {

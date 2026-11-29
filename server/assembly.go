@@ -46,28 +46,6 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				for _, s := range allReg.List() {
 					// match by directory name (Base of Dir), not by skill display Name
 					if s.Dir != "" && nameSet[filepath.Base(s.Dir)] {
-						// --- skill 内容预检（供应链安全审计 §2.1）---
-						// LoadDir 本身零校验；这里补一道「无正当用途的最高危模式」硬拦。
-						// BlockReason 非空 → 隔离（不进 reg，模型看不到）+ 落审计事件。
-						// WarnReason 非空 → 仅审计告警（如硬编码外传域名需人工确认）。
-						pc := PrecheckSkill(s)
-						if pc.BlockReason != "" {
-							logSkillPrecheck(s.Name, pc)
-							if err := pg.InsertMCPSecurityEvent(db.MCPSecurityEvent{
-								Kind: "skill-block", ServerName: s.Name,
-								ToolName: "precheck", Detail: pc.BlockReason,
-							}); err != nil {
-								log.Printf("[skill-precheck] 事件落库失败: %v", err)
-							}
-							continue
-						}
-						if pc.WarnReason != "" {
-							logSkillPrecheck(s.Name, pc)
-							_ = pg.InsertMCPSecurityEvent(db.MCPSecurityEvent{
-								Kind: "skill-warn", ServerName: s.Name,
-								ToolName: "precheck", Detail: pc.WarnReason,
-							})
-						}
 						// --- 溯源 hash 校验（供应链安全审计 §2.5）---
 						// 加载时重算 skill 的 tree-hash 与 provenance.json 比对：
 						// mismatch（内容变了）→ 判定篡改/漂移 → 隔离 + 落审计；
@@ -87,6 +65,49 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 								Kind: "skill-provenance-warn", ServerName: s.Name,
 								ToolName: "provenance", Detail: pv.Detail,
 							})
+						}
+						// --- 静态检测缓存（图2「已确认安全则不进行检测」）---
+						// 溯源 OK 且上次已扫描（clean 或 warned）→ 跳过重扫。clean =
+						// 确认安全；warned = 已检测待人工确认（审计事件已落一次，
+						// 避免大库每加载重复告警）。重钉/重装清空 verdict 触发重扫。
+						if pv.Status == provOK {
+							if v, err := ProvenanceScanVerdict(skillDir, filepath.Base(s.Dir)); err == nil && v != "" {
+								reg.Add(s)
+								continue
+							}
+						}
+						// --- skill 内容预检（供应链安全审计 §2.1，静态检测中心）---
+						// LoadDir 本身零校验；这里补一道「无正当用途的最高危模式」硬拦。
+						// BlockReason 非空 → 隔离（不进 reg，模型看不到）+ 落审计事件。
+						// WarnReason 非空 → 仅审计告警（硬编码密钥/CLI 封装/外传需人工确认）。
+						pc := PrecheckSkill(s)
+						if pc.BlockReason != "" {
+							logSkillPrecheck(s.Name, pc)
+							if err := pg.InsertMCPSecurityEvent(db.MCPSecurityEvent{
+								Kind: "skill-block", ServerName: s.Name,
+								ToolName: "precheck", Detail: pc.BlockReason,
+							}); err != nil {
+								log.Printf("[skill-precheck] 事件落库失败: %v", err)
+							}
+							continue
+						}
+						if pc.WarnReason != "" {
+							logSkillPrecheck(s.Name, pc)
+							_ = pg.InsertMCPSecurityEvent(db.MCPSecurityEvent{
+								Kind: "skill-warn", ServerName: s.Name,
+								ToolName: "precheck", Detail: pc.WarnReason,
+							})
+						}
+						// 检测通过（溯源 OK）→ 缓存结论，下次加载跳过（fail-open：写失败仅告警）。
+						// clean = 无告警；warned = 有告警待人工确认（不再重复重扫+告警）。
+						if pv.Status == provOK {
+							verdict := ScanVerdictClean
+							if pc.WarnReason != "" {
+								verdict = ScanVerdictWarned
+							}
+							if err := UpdateSkillScanVerdict(skillDir, filepath.Base(s.Dir), verdict); err != nil {
+								log.Printf("[skill-precheck] 缓存检测结论失败 skill=%q: %v", s.Name, err)
+							}
 						}
 						reg.Add(s)
 					}

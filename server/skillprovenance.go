@@ -42,7 +42,21 @@ type skillProvenance struct {
 	License  string `json:"license,omitempty"`
 	Pinned   string `json:"pinned,omitempty"`
 	TreeHash string `json:"tree_hash"`
+	// ScanVerdict caches the last static-detection outcome so a skill whose
+	// tree hash is unchanged AND was scanned clean is NOT re-scanned on load
+	// (图2「已确认安全则不进行检测」). "" = never scanned → scan on next load.
+	ScanVerdict string `json:"scan_verdict,omitempty"`
+	LastScan    string `json:"last_scan,omitempty"`
 }
+
+// ScanVerdictClean marks a skill whose static detection passed (cached).
+const ScanVerdictClean = "clean"
+
+// ScanVerdictWarned marks a skill already scanned that produced audit warnings
+// (hardcoded secrets / CLI / exfil) awaiting human confirmation. It is ALSO
+// cached so a large library is not re-scanned + re-warned on every load — the
+// audit event fired once; human review re-pins or re-scans as needed.
+const ScanVerdictWarned = "warned"
 
 // skillProvenanceManifest is the on-disk manifest format.
 type skillProvenanceManifest struct {
@@ -180,6 +194,36 @@ func RecordSkillProvenance(skillDir, name, origin, license string) error {
 		Origin: origin, License: license,
 		Pinned: time.Now().Format("2006-01-02"), TreeHash: th,
 	}
+	return saveSkillProvenance(skillDir, man)
+}
+
+// ProvenanceScanVerdict returns the cached static-detection verdict for a skill
+// ("" = never scanned / unknown). Missing manifest returns "", nil (advisory —
+// a missing manifest already fails open in CheckSkillProvenance).
+func ProvenanceScanVerdict(skillDir, name string) (string, error) {
+	man, err := loadSkillProvenance(skillDir)
+	if err != nil {
+		return "", err
+	}
+	return man[name].ScanVerdict, nil
+}
+
+// UpdateSkillScanVerdict records the latest static-detection outcome for a
+// skill. A clean verdict + unchanged tree hash lets load-time skip re-scanning
+// (图2「已确认安全则不进行检测」). Missing manifest / write failure is advisory:
+// the caller keeps the skill usable (fail-open) and only logs.
+func UpdateSkillScanVerdict(skillDir, name, verdict string) error {
+	man, err := loadSkillProvenance(skillDir)
+	if err != nil {
+		return err
+	}
+	prev, ok := man[name]
+	if !ok {
+		return fmt.Errorf("skill %s not in provenance manifest", name)
+	}
+	prev.ScanVerdict = verdict
+	prev.LastScan = time.Now().Format("2006-01-02 15:04:05")
+	man[name] = prev
 	return saveSkillProvenance(skillDir, man)
 }
 
