@@ -7,6 +7,7 @@ import (
 	"log"
 	"runtime/debug"
 
+	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -99,6 +100,19 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 			res, err = actool.Errorf(fmt.Sprintf("工具 %s 内部错误：%v（本次调用已失败，可换个参数或改用别的工具）", g.Name(), r)), nil
 		}
 	}()
+	// ASI06 跨调用数据流检查（差距4）：本次工具参数是否引用了此前记录的外部内容
+	// （WebFetch / mcp__* 返回的原始文本）。命中即"外部来源 → 上下文 → 参数引用"的
+	// 数据流，是静态围栏（untrusted.go）看不到的那一半。在真正执行前判定：
+	//   - A3/A4（提权/横向/外传/破坏）+ 外部数据溯源 → 平台隔离阻断，不让外部内容
+	//     直接驱动高危动作（§11 ASI06）；
+	//   - A0/A1/A2 → 放行（外部数据只影响可信度，不打断正常侦察），结果打溯源警告。
+	var dfHits []TaintHit
+	if untrustedOn() {
+		dfHits = checkToolArgTaint(ctx, g.Name(), in)
+		if firstHighRisk := recordTaintHits(ctx, dfHits); firstHighRisk != nil {
+			return actool.Errorf(dataFlowBlockMessage(*firstHighRisk)), nil
+		}
+	}
 	res, err = g.CoreTool.Call(ctx, in, tc)
 	// 外部内容不可信标记：对 WebFetch / MCP 工具返回的文本加数据块围栏，
 	// 防止被测网页/第三方 MCP 返回的注入文本与系统指令同窗被当作命令执行。
@@ -107,7 +121,20 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 	// 外部工具的"错误文本"同样是攻击者内容，必须一并加围栏。仅 SDK 级
 	// 真实错误（err != nil，平台自身文案）才透传；开关关闭时零开销。
 	if err == nil && untrustedOn() && isExternalContentTool(g.Name()) {
+		// 先把原始文本记入 ASI06 taint ledger（供后续工具参数引用检测），再围栏。
+		recordExternalSpans(ctx, g.Name(), &res)
 		markExternalResult(g.Name(), &res)
+	}
+	// A0/A1/A2 + 外部数据溯源 → 放行但给结果打溯源警告（审计留痕不阻断）。
+	if err == nil && len(dfHits) > 0 {
+		if prefix := dataFlowWarnPrefix(dfHits); prefix != "" {
+			for i := range res.Content {
+				if res.Content[i].Type == llm.BlockText {
+					res.Content[i].Text = prefix + res.Content[i].Text
+					break
+				}
+			}
+		}
 	}
 	return res, err
 }
