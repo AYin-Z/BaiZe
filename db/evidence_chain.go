@@ -103,7 +103,14 @@ func ValidateEvidenceChain(triggerPoint, dataFlow, reproConditions, impact, evid
 	rc := strings.TrimSpace(reproConditions)
 	hasFlow := hasSourceToSink(df)
 	hasRepro := rc != ""
+	// 真实生效判定（ReproBench 45.3% 复现是模拟替代）：repro_conditions 疑似
+	// mock/仿真/替代复现 → 即使有 source->sink 路径也不得视为真实复现链路。
+	// 保守降级（只降不升）：命中则 Pass 强制为 false，交 ApplyEvidenceChainGuard 降级。
+	simulated := IsSimulatedRepro(rc)
 	switch {
+	case simulated:
+		stages[1].Partial = true
+		stages[1].Note = "疑似模拟/仿真替代复现（mock/harness/替代目标，非真实目标执行）——需真实环境验证，不得当作真实复现"
 	case hasFlow && hasRepro:
 		stages[1].Pass = true
 	case hasFlow || hasRepro:

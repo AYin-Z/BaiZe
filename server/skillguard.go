@@ -84,15 +84,23 @@ var skillScriptWarn = []*regexp.Regexp{
 
 // 敏感信息检测（静态检测中心的「敏感信息」维，图2/§2.1）：硬编码密钥/凭据。
 // 全部 WARN（不 block）——「宁可漏不可错杀」：合法 skill 常含测试占位密钥、
-// 文档示例或红队演练常量，硬 block 会误伤显式启用的合法 skill。私钥块 / 云
-// 平台访问密钥这类高置信泄露是明确审计信号，由运维人工确认后处置。
+// 文档示例或红队演练常量，硬 block 会误伤显式启用的合法 skill。
+//
+// 置信度分层（借鉴奇安信星图 S&P 2025/2027 密钥泄漏测量：宽泛格式规则平均
+// 3266:1 噪声、精确率 <0.1%，且**服务端密钥 vs 前端 API key 处置完全不同**——
+// 撤销/轮换 vs 收紧额度）：
+//   - skillSecretWarn：高置信·服务端密钥（私钥块 / 云平台访问密钥 / 厂商密钥 /
+//     Bearer / 服务端凭据赋值）。命中后还会经 secretConfidenceLevel 复核——若
+//     上下文呈测试/占位/前端特征（sk-test、example.com 占位、frontend 等）则
+//     降为低置信提示，避免对大型安全 skill 的示例常量刷屏。
+//   - skillSecretInfo：明确低置信·前端/公开 key（AIza Google 前端 API key），
+//     处置=收紧额度而非撤销轮换。
 var skillSecretWarn = []*regexp.Regexp{
 	// 私钥块——几乎无合法用途出现在 skill 分发内容里
 	regexp.MustCompile(`-----BEGIN (?:RSA |OPENSSH |EC |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----`),
 	// 云平台访问密钥（AWS / Google）
 	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 	regexp.MustCompile(`\bASIA[0-9A-Z]{16}\b`),
-	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`), // 无尾 \b：真实 key 可能后随更多词字符
 	// 厂商 API 密钥（OpenAI / Anthropic / GitHub / Slack）
 	regexp.MustCompile(`\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}`),
@@ -103,6 +111,57 @@ var skillSecretWarn = []*regexp.Regexp{
 	// lookbehind，故用 (?:^|[^a-z0-9]) 前置消费一个非字母数字（含 _）再匹配。
 	regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:password|passwd|pwd)\s*[:=]\s*["'][^"']{4,}["']`),
 	regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._-]{20,}\b`),
+}
+
+// skillSecretInfo 是明确低置信·前端/公开 key。AIza 是 Google Maps/Web API 的
+// 前端 key（奇安信：前端 key 处置=收紧额度，与服务端密钥的撤销/轮换不同）。
+var skillSecretInfo = []*regexp.Regexp{
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`), // 无尾 \b：真实 key 可能后随更多词字符
+}
+
+// lowConfidenceMarkers 是「测试/占位/前端」特征词（小写匹配），命中则把密钥降为
+// 低置信提示。刻意收窄（不用裸 test——会被 latest/contest 等误伤；example/demo
+// 是英文单词，随机生成的真实密钥不会含，命中即示例/占位，可作强信号）。
+var lowConfidenceMarkers = []string{
+	// 测试/占位（带分隔符，防 latest/sample_text 等误伤）
+	"test_", "_test", "test-", "-test", "testkey", "test-key", "demo_", "_demo",
+	"placeholder",
+	// 英文单词强信号：真实 key 随机生成不会含英文单词，命中即文档示例/占位
+	"example", "demo",
+	"your_", "your-", "your-org", "yourorg", "xxxx", "changeme", "replace_me",
+	// 前端/公开（处置=收紧额度）
+	"frontend", "front-end", "front_end", "client-side", "client_side", "browser",
+	"public key", "public_key", "web key", "web_key",
+}
+
+// secretConfidenceLevel 判定一个密钥命中片段的置信度等级（"info"=低置信·前端/测试，
+// "warn"=高置信·服务端）。上下文含测试/占位/前端标记 → info，否则 warn。
+func secretConfidenceLevel(context string) string {
+	low := strings.ToLower(context)
+	for _, m := range lowConfidenceMarkers {
+		if strings.Contains(low, m) {
+			return "info"
+		}
+	}
+	return "warn"
+}
+
+// contextAround 返回 content 中 match 首次出现位置前后各 n 字符的上下文片段。
+// 用于对命中的密钥片段判定其周围是否呈测试/占位/前端特征。
+func contextAround(content, match string, n int) string {
+	idx := strings.Index(content, match)
+	if idx < 0 {
+		return match
+	}
+	start := idx - n
+	if start < 0 {
+		start = 0
+	}
+	end := idx + len(match) + n
+	if end > len(content) {
+		end = len(content)
+	}
+	return content[start:end]
 }
 
 // CLI 执行封装需求提示（静态检测中心，图2「CLI命令扫描与封装」）：正文明确
@@ -255,10 +314,22 @@ func PrecheckSkill(s skill.Skill) SkillPrecheck {
 			pc.BlockReason = setReason(pc.BlockReason, "正文命中危险执行形态: "+re.String())
 		}
 	}
-	// 2b. 正文敏感信息（硬编码密钥/凭据）→ 审计告警
+	// 2b. 正文敏感信息（硬编码密钥/凭据）→ 置信度分层审计告警。
+	// 服务端密钥（高置信·撤销/轮换）vs 前端/测试占位（低置信·收紧额度）——
+	// 借鉴奇安信密钥测量：宽泛规则 3266:1 噪声，必须按上下文区分处置优先级。
 	for _, re := range skillSecretWarn {
+		for _, m := range re.FindAllString(s.Instructions, -1) {
+			if secretConfidenceLevel(contextAround(s.Instructions, m, 80)) == "info" {
+				addWarn("正文含密钥(低置信·前端/测试占位): " + shortRule(re.String()))
+			} else {
+				addWarn("正文含敏感信息(疑似服务端密钥·建议撤销/轮换): " + shortRule(re.String()))
+			}
+		}
+	}
+	// 2b-2. 正文明确低置信·前端公开 key（AIza）→ 收紧额度提示
+	for _, re := range skillSecretInfo {
 		if re.MatchString(s.Instructions) {
-			addWarn("正文含敏感信息(" + shortRule(re.String()) + ")")
+			addWarn("正文含密钥(低置信·前端公开key·建议收紧额度): " + shortRule(re.String()))
 		}
 	}
 	// 2c. 正文 CLI 执行封装提示（agent 被指令执行任意 shell/子进程，权限过高）
@@ -312,8 +383,17 @@ func PrecheckSkill(s skill.Skill) SkillPrecheck {
 				}
 			}
 			for _, re := range skillSecretWarn {
+				for _, m := range re.FindAllString(content, -1) {
+					if secretConfidenceLevel(contextAround(content, m, 80)) == "info" {
+						addWarn("脚本含密钥(低置信·前端/测试占位): " + shortRule(re.String()) + ": " + base)
+					} else {
+						addWarn("脚本含敏感信息(疑似服务端密钥·建议撤销/轮换): " + shortRule(re.String()) + ": " + base)
+					}
+				}
+			}
+			for _, re := range skillSecretInfo {
 				if re.MatchString(content) {
-					addWarn("脚本含敏感信息(" + shortRule(re.String()) + "): " + base)
+					addWarn("脚本含密钥(低置信·前端公开key·建议收紧额度): " + shortRule(re.String()) + ": " + base)
 				}
 			}
 			if h := exfilSendHost(content); h != "" {

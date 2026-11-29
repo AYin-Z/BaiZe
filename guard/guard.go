@@ -246,6 +246,13 @@ func (g *Guard) tierGate(ev hook.Event) (hook.Result, bool) {
 			return g.block(ev.ToolName, systemBlockMessage(tierDenyMessage(tier, err)), ""), true
 		}
 	}
+	// 真实生效判定留痕(§5.6)：高危动作若是模拟替代（mock/仿真/替代目标，非真实
+	// 目标执行），结果真实性存疑——审计留痕提醒勿据「看起来成功」断言确证，不阻断
+	// （模拟替代本身不增加破坏半径，只影响「结果可信度」）。
+	if tier >= TierA2 && IsSimulatedAction(ev.ToolName, ev.Input) {
+		g.record(ev.ToolName, "allow",
+			"疑似模拟替代动作（mock/仿真/替代目标，非真实目标执行）：结果可能未真实生效，勿据「看起来成功」断言确证（§5.6）", "")
+	}
 	return hook.Result{}, false
 }
 

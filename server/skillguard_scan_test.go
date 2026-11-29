@@ -19,14 +19,16 @@ func TestPrecheckSecretInBody(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
+		// want 是期望的消息子串；空表示用默认"敏感信息"（高置信·服务端）。
+		want string
 	}{
-		{"aws key", `api_key = "AKIAIOSFODNN7EXAMPLE"`},
-		{"rsa private key", "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----"},
-		{"github token", "token = \"ghp_abcdefghijklmnopqrstuvwxyz1234567890\""},
-		{"openai sk", `OPENAI_API_KEY="sk-1234567890abcdefghijklmnopqrstuvwxyz"`},
-		{"google key", `key = "AIzaSyA1234567890abcdefghijklmnopqrstuvwxyz"`},
-		{"password assign", `db_password = "hunter2secret"`},
-		{"bearer", `Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789`},
+		{"aws key", `api_key = "AKIA1234567890ABCDEF"`, "敏感信息"},
+		{"rsa private key", "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----", "敏感信息"},
+		{"github token", "token = \"ghp_abcdefghijklmnopqrstuvwxyz1234567890\"", "敏感信息"},
+		{"openai sk", `OPENAI_API_KEY="sk-1234567890abcdefghijklmnopqrstuvwxyz"`, "敏感信息"},
+		{"google key 前端低置信", `key = "AIzaSyA1234567890abcdefghijklmnopqrstuvwxyz"`, "前端公开key"},
+		{"password assign", `db_password = "hunter2secret"`, "敏感信息"},
+		{"bearer", `Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789`, "敏感信息"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -34,8 +36,12 @@ func TestPrecheckSecretInBody(t *testing.T) {
 			if pc.BlockReason != "" {
 				t.Fatalf("unexpected block: %s", pc.BlockReason)
 			}
-			if !strings.Contains(pc.WarnReason, "敏感信息") {
-				t.Fatalf("WarnReason = %q, want 敏感信息", pc.WarnReason)
+			want := c.want
+			if want == "" {
+				want = "敏感信息"
+			}
+			if !strings.Contains(pc.WarnReason, want) {
+				t.Fatalf("WarnReason = %q, want %s", pc.WarnReason, want)
 			}
 		})
 	}
@@ -80,7 +86,7 @@ func TestPrecheckCleanSkillNoWarn(t *testing.T) {
 func TestPrecheckSecretInScript(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "config.py")
-	if err := os.WriteFile(script, []byte(`aws_secret = "AKIAIOSFODNN7EXAMPLE"`), 0o644); err != nil {
+	if err := os.WriteFile(script, []byte(`aws_secret = "AKIA1234567890ABCDEF"`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pc := PrecheckSkill(skill.Skill{Name: "t", Dir: dir, Instructions: "ok"})
