@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/baize/agent"
+	"github.com/Autumn-27/baize/agent/a2a"
 	"github.com/Autumn-27/baize/agent/delegation"
 	"github.com/Autumn-27/baize/agent/group"
 	"github.com/Autumn-27/baize/db"
@@ -81,6 +82,11 @@ type Server struct {
 
 	cfgMu     sync.Mutex
 	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
+	// a2aExecOverride, when set, replaces the real A2A executor (a2aExecutor) for
+	// server tests. Production always leaves it nil so /a2a runs the real path
+	// (a local Bot turn via chatAgentRef); tests inject a stub to run task/send
+	// end-to-end without an LLM connection.
+	a2aExecOverride a2a.TaskExecutor
 	// llmProv is the fully-decorated global provider (recorder + failover chain)
 	// installed by applyLLM. Task routers use it after an explicit chain is cleared.
 	llmProv   llm.Provider

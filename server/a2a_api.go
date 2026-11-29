@@ -15,9 +15,13 @@ import (
 // its own Bearer token (ARTEX_A2A_TOKEN, "" = loopback/dev only) and is exempt
 // from the browser JWT check (requireAuth whitelists /a2a).
 func (s *Server) a2aHandler() http.Handler {
+	exec := a2a.TaskExecutor(s.a2aExecutor)
+	if s.a2aExecOverride != nil {
+		exec = s.a2aExecOverride
+	}
 	return &a2a.Handler{
 		Token:    os.Getenv("ARTEX_A2A_TOKEN"),
-		Executor: s.a2aExecutor,
+		Executor: exec,
 	}
 }
 
