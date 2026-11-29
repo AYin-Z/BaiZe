@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- Baize 桌面端（Electron 套壳，`desktop/`）：把 baize（单 exe = Web 管理界面 + Agent 控制台 + 流量录制代理）套成原生桌面应用——双击图标 → 探测 `http://127.0.0.1:8787/api/health`，已在跑则复用（壳不接管、关壳不停服务），未跑则 spawn 捆绑的 `baize.exe`（`-addr 127.0.0.1:8787` 强制仅本机、`-data %APPDATA%/Baize/data`、`-proxy 127.0.0.1:8788`，cwd 指向 config.json 所在目录以便读数据库配置）→ 轮询就绪（≤15s）→ 原生窗口加载管理界面；窗口全关仅收掉本壳启动的 baize。`desktop/main.js`（主进程）+ `package.json`（electron-builder portable 配置）+ `README.md`；`desktop/logic-test.js` 纯 Node 验证两分支（复用/spawn 就绪）。打包产物 `Baize-Desktop-v0.3.35.exe`（portable 单 exe，内含 baize.exe 资源）。后端零改动。
+
 ## [0.3.35] - 2026-11-29
 
 ### 新增

@@ -119,3 +119,9 @@ Thumbs.db
 
 # 本地 release 产物（二进制/tar.gz/zip 不入公开仓库，用 GitHub Release 分发）
 /release/
+
+# 桌面端（Electron 壳）本地依赖/产物/凭据不入库，源码保留
+/desktop/node_modules/
+/desktop/baize.exe
+/desktop/config.json
+/desktop/dist/
