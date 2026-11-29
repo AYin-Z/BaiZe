@@ -903,6 +903,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/obsidian/sync", s.syncObsidian)
 	mux.HandleFunc("GET /api/obsidian/status", s.obsidianStatus)
 
+	// Guard 观测出口（内存通道，走默认 JWT 鉴权，重启即清空）：
+	// - dataflow/recent：ASI06 外部数据隔离·跨调用数据流命中；
+	// - intent-drift/recent：意图漂移（模型调用不存在工具）命中。
+	// 数据由 agent 运行时按 run（RunInfo）隔离 ledger 维护，只读查询。
+	mux.HandleFunc("GET /api/guard/dataflow/recent", s.dataFlowRecent)
+	mux.HandleFunc("GET /api/guard/intent-drift/recent", s.intentDriftRecent)
+
 	// 页面一键更新。走的是默认的 JWT 鉴权（auth.go 只放行 /api/auth/* 和
 	// /api/health），所以这几个改动程序自身的接口天然需要登录。
 	mux.HandleFunc("GET /api/update/settings", s.getUpdateSettings)
