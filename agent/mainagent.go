@@ -201,7 +201,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	// C2: this session is fresh each turn; re-unlock skill-gated MCPs from prior
 	// Skill() calls in the reloaded history so revealed tools stay callable.
 	seedUnlockFromHistory(s.Messages(), def.UnlockSkill)
-	text, _, err := captureRunSession(ctx, s, message, func(r db.Activity) {
+	text, _, err := captureRunSession(ctx, s, message, knownToolNames(opts.Tools, opts.DeferredTools), func(r db.Activity) {
 		if emit != nil {
 			r.Worker = "mainagent"
 			emit(r)

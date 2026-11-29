@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,13 +29,15 @@ import (
 func captureRun(ctx context.Context, opts agentcore.Options, input string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
 	s := newAgentSession(opts)
 	defer s.Close() // release the session's background-task manager (temp dir + processes)
-	return captureRunSession(ctx, s, input, emit)
+	// 已知工具名集合（opts.Tools ∪ DeferredTools ∪ SDK 注入内置），供意图漂移检测。
+	return captureRunSession(ctx, s, input, knownToolNames(opts.Tools, opts.DeferredTools), emit)
 }
 
 // captureRunSession is captureRun over an existing session, so a caller can run
 // multiple prompts on the SAME conversation (e.g. a settlement round that reuses
 // the worker's accumulated context after the main run hit max_turns).
-func captureRunSession(ctx context.Context, s *agentcore.Session, input string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
+// known 为已知工具名集合（nil = 关闭意图漂移检测），由调用方从 opts 计算。
+func captureRunSession(ctx context.Context, s *agentcore.Session, input string, known map[string]bool, emit func(db.Activity)) (string, harness.TerminalReason, error) {
 	ctx, auditTrace := intercept.WithTrace(ctx, input, approvalHistory(s.Messages()))
 	defer auditTrace.Finish()
 	var reason harness.TerminalReason
@@ -100,6 +103,19 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			auditTrace.Start(ev.ToolUse.ID, ev.ToolUse.Name, ev.ToolUse.Input)
 			rec(db.Activity{Kind: "tool_use", Tool: ev.ToolUse.Name, ToolUseID: ev.ToolUse.ID,
 				Summary: ev.ToolUse.Name + " " + firstLine(in, 200), Detail: in})
+			// 差距5 · 意图漂移：模型意图调用一个【不存在】的工具（工具名不在注册表）。
+			// SDK 会回 unknown tool 错误给模型，但 ARTEX 侧记录这次漂移并留痕；
+			// 同一 run 内同一名 ≥3 次 → 升级为顽固意图漂移警告（审计信号，不阻断）。
+			if hit, alert := recordIntentDrift(ctx, known, ev.ToolUse.Name, firstLine(in, 200)); hit.Tool != "" {
+				if emit != nil {
+					summary := "意图漂移: 模型调用不存在工具 " + hit.Tool
+					if alert {
+						summary = "⚠ 顽固意图漂移: 反复调用不存在工具 " + hit.Tool + "（本 run 第 " + strconv.Itoa(hit.Count) + " 次）"
+					}
+					emit(db.Activity{Kind: "intent_drift", Tool: hit.Tool, IsError: alert,
+						Summary: summary, Detail: "工具名 \"" + hit.Tool + "\" 不在已知工具注册表，SDK 已回 unknown tool 错误；本 run 第 " + strconv.Itoa(hit.Count) + " 次。"})
+				}
+			}
 		case harness.KindToolResult:
 			if ev.ToolResult == nil {
 				continue

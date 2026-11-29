@@ -134,7 +134,7 @@ func RunSubagentTurn(ctx context.Context, cfg delegation.ChildConfig, emit deleg
 	s := newAgentSession(opts)
 	defer s.Close()
 
-	text, reason, err := captureRunSession(ctx, s, cfg.Goal, func(r db.Activity) {
+	text, reason, err := captureRunSession(ctx, s, cfg.Goal, knownToolNames(opts.Tools, opts.DeferredTools), func(r db.Activity) {
 		if emit == nil {
 			return
 		}
