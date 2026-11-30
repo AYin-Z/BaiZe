@@ -23,6 +23,20 @@ const BAIZE_HOST = process.env.BAIZE_HOST || "127.0.0.1";
 const BAIZE_PORT = process.env.BAIZE_PORT || "8787";
 const BAIZE_PROXY = process.env.BAIZE_PROXY || "127.0.0.1:8788";
 
+// Linux：从非 Linux 主机交叉打包的产物里没有 setuid 的 chrome-sandbox，
+// Electron 会直接拒启。探测不到 setuid 就降级为 --no-sandbox。
+if (process.platform === "linux") {
+  const sandboxHelper = path.join(process.resourcesPath, "..", "chrome-sandbox");
+  let isSetuid = false;
+  try {
+    isSetuid = (fs.statSync(sandboxHelper).mode & 0o4000) !== 0;
+  } catch (_) {}
+  if (!isSetuid) {
+    app.commandLine.appendSwitch("no-sandbox");
+    console.log("[baize-desktop] chrome-sandbox 未配置 setuid，已降级为 --no-sandbox");
+  }
+}
+
 let baizeProc = null;
 let startedByUs = false;
 
@@ -86,20 +100,46 @@ function resolveBaizeExe() {
 
 // baize 从 cwd/config.json 读数据库配置（host/user/dbname 字段组装 DSN）。
 // 壳 spawn 时把 cwd 指向 config.json 所在目录，独立启动才能连上 PostgreSQL。
-// 解析顺序：env.BAIZE_CONFIG_DIR > exe 同级（开发/打包 resources）> userData。
+// 打包资源区可能是只读的（Linux AppImage 的 squashfs）。baize 以 cwd 读 config.json，
+// cwd 只读时日志等落盘会失败 → 复制一份到可写的 userData 当 cwd。
 function resolveConfigDir() {
   if (process.env.BAIZE_CONFIG_DIR) {
     return process.env.BAIZE_CONFIG_DIR;
   }
-  if (fs.existsSync(path.join(__dirname, "config.json"))) {
-    return __dirname;
+  const candidates = [
+    path.join(__dirname, "config.json"),
+    path.join(process.resourcesPath, "config.json"),
+  ];
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) {
+    return app.getPath("userData");
   }
-  const resDir = process.resourcesPath;
-  if (fs.existsSync(path.join(resDir, "config.json"))) {
-    return resDir;
+  const dir = path.dirname(found);
+  if (isWritableDir(dir)) {
+    return dir;
   }
-  // 默认 userData：用户把 config.json（database 配置）复制到这里即可独立启动。
-  return app.getPath("userData");
+  const userDir = app.getPath("userData");
+  fs.mkdirSync(userDir, { recursive: true });
+  try {
+    fs.copyFileSync(found, path.join(userDir, "config.json"));
+    console.log(`[baize-desktop] 资源区只读，已复制 config.json → ${userDir}`);
+    return userDir;
+  } catch (err) {
+    console.error("[baize-desktop] 复制 config.json 失败:", err);
+    return dir;
+  }
+}
+
+// 用探针文件判断目录真可写（Windows 上 access(W_OK) 对只读目录也常返回可写）。
+function isWritableDir(dir) {
+  try {
+    const probe = path.join(dir, `.baize-write-probe-${process.pid}`);
+    fs.writeFileSync(probe, "x");
+    fs.unlinkSync(probe);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 // 拉根路径，判断返回的是真前端页面还是占位文案。
@@ -165,8 +205,9 @@ async function ensureBaize() {
 
   const exe = resolveBaizeExe();
   if (!exe) {
+    const name = process.platform === "win32" ? "baize.exe" : "baize";
     throw new Error(
-      "未找到 baize.exe（可设置 BAIZE_EXE 环境变量指向 baize 可执行文件）"
+      `未找到 ${name}（可设置 BAIZE_EXE 环境变量指向 baize 可执行文件）`
     );
   }
 

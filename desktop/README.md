@@ -46,15 +46,23 @@ npm run dist:linux        # → AppImage + deb（仅 Linux 主机可用，见下
 ```
 
 - **Windows**：portable 单 exe，内含 `baize.exe` + `config.json`，免安装。
-- **Linux**：`--linux dir` 可在任意平台出 `dist/linux-unpacked`（自解压即用）；
+- **Linux**：`--linux dir` 可在任意平台出 `dist/linux-unpacked`，打成 tar.gz 时用
+  `tar czf … --mode='0755'` 让入口与内嵌二进制带执行位，解压即用；
   **AppImage / deb 必须在 Linux 主机上打**——electron-builder 的 app-builder
   工具链在 Windows 上缺 linux-amd64 产物。在 Linux 上跑 `./build-linux.sh`。
 
 产物里 `config.json` 必须一起打包，否则打包版 `resolveConfigDir` 只能落到 userData，
 baize 找不到数据库配置会启动即退出。
 
-Linux 上打包资源区（AppImage 的 squashfs）只读，二进制可能没有执行位。
-壳会先探测 `X_OK`，不行就把 `baize` 复制到 `%APPDATA%/bin` 并 `chmod 755` 再启动。
+Linux 运行时的三处自适应（都自动探测，无需配置）：
+- **执行位**：资源区（AppImage 的 squashfs）只读且可能无执行位，探测 `X_OK` 失败则把
+  `baize` 复制到 `userData/bin` 并 `chmod 755` 再启动；
+- **cwd 只读**：`resolveConfigDir` 用探针文件判断目录可写，不可写就把 `config.json`
+  复制到 `userData` 作 cwd，避免日志落盘失败；
+- **沙箱**：交叉打包的产物没有 setuid 的 `chrome-sandbox`，Electron 会拒启，
+  探测不到 setuid 就降级为 `--no-sandbox`（单机管理工具，可接受）。
+
+Linux 的 `userData` 默认在 `~/.config/baize-desktop`。
 
 ## 冒烟测试（不装壳，直接验关键链路）
 
