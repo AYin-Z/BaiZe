@@ -1,8 +1,9 @@
 // Baize 桌面端主进程（Electron 套壳）
 //
-// 双击启动 → 探测 http://127.0.0.1:8787/api/health：
-//   - 已在运行（用户手动起的服务）→ 直接复用，不接管（关闭壳时不杀它）
-//   - 未运行 → spawn 捆绑的 baize.exe（-addr 127.0.0.1:8787，仅本机，避免暴露告警）
+// 双击启动 → 探测 http://127.0.0.1:8787/api/health + 根路径是否返回前端页面：
+//   - 已在运行且根路径是前端 → 直接复用，不接管（关闭壳时不杀它）
+//   - 已在运行但根路径是占位文案（旧版未内嵌前端）→ 不复用，改用备用端口跑捆绑版
+//   - 未运行 → spawn 捆绑的 baize.exe（127.0.0.1 仅本机，避免暴露告警）
 //     → 轮询等待就绪 → 原生窗口加载管理界面
 // 窗口全关 → 仅当本壳启动了 baize 时才收掉它（避免孤儿进程），用户手动跑的不动。
 //
@@ -78,11 +79,65 @@ function resolveConfigDir() {
   return app.getPath("userData");
 }
 
-// 确保 baize 在跑：已在跑则复用，否则 spawn 并等待就绪。
+// 拉根路径，判断返回的是真前端页面还是占位文案。
+// 线上那台旧版 baize 的 /api/health 也返回 200，但根路径只有
+// "前端未内嵌到此二进制" 纯文本——不校验的话壳会复用一台没有界面的服务。
+function probeRoot(base, timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => {
+      if (!settled) {
+        settled = true;
+        resolve(v);
+      }
+    };
+    const req = http.get(`${base}/`, { timeout: timeoutMs }, (res) => {
+      const ct = res.headers["content-type"] || "";
+      let buf = "";
+      res.setEncoding("utf8");
+      res.on("data", (d) => {
+        buf += d;
+        if (buf.length > 60000) {
+          req.destroy();
+        }
+      });
+      res.on("end", () => {
+        done({
+          ok: res.statusCode === 200,
+          isHtml: /<html[\s>]/i.test(buf) || /text\/html/i.test(ct),
+          snippet: buf.slice(0, 120).replace(/\s+/g, " ").trim(),
+        });
+      });
+    });
+    req.on("error", () => done({ ok: false, isHtml: false, snippet: "" }));
+    req.on("timeout", () => {
+      req.destroy();
+      done({ ok: false, isHtml: false, snippet: "" });
+    });
+  });
+}
+
+// 找一个未被占用的端口（默认端口被占时顺延，避免启动失败）。
+async function pickFreePort(candidates) {
+  for (const p of candidates) {
+    if (!(await checkHealth(`http://${BAIZE_HOST}:${p}`))) {
+      return p;
+    }
+  }
+  return candidates[candidates.length - 1];
+}
+
+// 确保有一个「带前端」的 baize 在跑，返回实际要加载的 URL。
 async function ensureBaize() {
+  const root = await probeRoot(BAIZE_URL);
+  if ((await checkHealth(BAIZE_URL)) && root.isHtml) {
+    console.log(`[baize-desktop] baize 已在 ${BAIZE_URL} 运行且前端可用，复用（不接管）`);
+    return BAIZE_URL;
+  }
   if (await checkHealth(BAIZE_URL)) {
-    console.log(`[baize-desktop] baize 已在 ${BAIZE_URL} 运行，复用（不接管）`);
-    return;
+    console.log(
+      `[baize-desktop] ${BAIZE_URL} 在跑但根路径无前端页面（旧版/未内嵌，片段："${root.snippet}"），改用备用端口启动捆绑版`
+    );
   }
 
   const exe = resolveBaizeExe();
@@ -92,6 +147,16 @@ async function ensureBaize() {
     );
   }
 
+  const port = await pickFreePort([
+    BAIZE_PORT,
+    "8789",
+    "8791",
+    "8793",
+    "8795",
+    "8797",
+  ]);
+  const target = `http://${BAIZE_HOST}:${port}`;
+
   const dataDir =
     process.env.BAIZE_DATA || path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataDir, { recursive: true });
@@ -99,13 +164,13 @@ async function ensureBaize() {
   fs.mkdirSync(configDir, { recursive: true });
 
   console.log(
-    `[baize-desktop] 启动 ${exe} (-addr ${BAIZE_HOST}:${BAIZE_PORT} -data ${dataDir} -proxy ${BAIZE_PROXY}, cwd=${configDir})`
+    `[baize-desktop] 启动 ${exe} (-addr ${BAIZE_HOST}:${port} -data ${dataDir} -proxy ${BAIZE_PROXY}, cwd=${configDir})`
   );
   baizeProc = spawn(
     exe,
     [
       "-addr",
-      `${BAIZE_HOST}:${BAIZE_PORT}`,
+      `${BAIZE_HOST}:${port}`,
       "-data",
       dataDir,
       "-proxy",
@@ -126,16 +191,16 @@ async function ensureBaize() {
 
   // 轮询等待就绪（最多 15s）。
   for (let i = 0; i < 30; i++) {
-    if (await checkHealth(BAIZE_URL)) {
-      console.log(`[baize-desktop] baize 就绪（${(i + 1) * 0.5}s）`);
-      return;
+    if (await checkHealth(target)) {
+      console.log(`[baize-desktop] baize 就绪于 ${target}（${(i + 1) * 0.5}s）`);
+      return target;
     }
     await sleep(500);
   }
-  throw new Error("baize 启动超时（15s 内未就绪）");
+  throw new Error(`baize 启动超时（15s 内 ${target} 未就绪）`);
 }
 
-function createWindow() {
+function createWindow(target) {
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -153,19 +218,18 @@ function createWindow() {
     return { action: "deny" };
   });
 
-  win.loadURL(BAIZE_URL);
+  win.loadURL(target);
   return win;
 }
 
 app.whenReady().then(async () => {
   try {
-    await ensureBaize();
+    const target = await ensureBaize();
+    createWindow(target);
   } catch (err) {
     dialog.showErrorBox("Baize 启动失败", String(err.message || err));
     app.quit();
-    return;
   }
-  createWindow();
 });
 
 app.on("window-all-closed", () => {

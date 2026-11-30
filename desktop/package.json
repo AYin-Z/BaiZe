@@ -24,6 +24,10 @@
       {
         "from": "baize.exe",
         "to": "baize.exe"
+      },
+      {
+        "from": "config.json",
+        "to": "config.json"
       }
     ],
     "win": {
