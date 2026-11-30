@@ -6,10 +6,12 @@
 
 ```
 双击 Baize-Desktop.exe
-  └─ 探测 http://127.0.0.1:8787/api/health
-       ├─ 已在跑（用户手动起的服务）→ 复用，关闭壳时不动它
+  └─ 探测 http://127.0.0.1:8787/api/health + 根路径是否为前端页面
+       ├─ 已在跑且根路径是 <html> → 复用，关闭壳时不动它
+       ├─ 已在跑但根路径是占位文案（旧版未内嵌前端）→ 不复用，
+       │    顺延端口 8789/8791/8793/8795/8797 起捆绑版并加载该端口
        └─ 未跑 → spawn 捆绑的 baize.exe
-                 (-addr 127.0.0.1:8787 -data %APPDATA%/Baize/data -proxy 127.0.0.1:8788)
+                 (-addr 127.0.0.1:<port> -data %APPDATA%/Baize/data -proxy 127.0.0.1:8788)
                  → 轮询就绪(≤15s) → 原生窗口加载管理界面
 窗口全关 → 仅收掉本壳启动的 baize（不碰用户手动跑的服务）
 ```
@@ -33,7 +35,17 @@ cd desktop
 npm run dist       # electron-builder → dist/Baize-Desktop-v0.3.35.exe（portable 单 exe）
 ```
 
-产物是便携单 exe，内含 baize.exe 资源，免安装。
+产物是便携单 exe，内含 baize.exe 与 config.json 资源，免安装。
+（config.json 必须一起打包，否则打包版 resolveConfigDir 只能落到 userData，
+baize 找不到数据库配置会启动即退出。）
+
+## 冒烟测试（不装壳，直接验关键链路）
+
+```bash
+cd desktop
+node smoke-test.js     # 起捆绑 baize.exe → 断言根路径返回 <html>
+SMOKE_PORT=8793 node smoke-test.js
+```
 
 ## 环境变量（可选）
 
@@ -49,5 +61,5 @@ npm run dist       # electron-builder → dist/Baize-Desktop-v0.3.35.exe（porta
 ## 注意
 
 - 壳关闭时只杀掉**本壳启动**的 baize；若你本就跑着 BAIZE 服务（如 fix-deploy-baize.bat 装的），壳复用它、关壳不停它——互不干扰。
-- 端口被占用但 `/api/health` 探测失败时，壳会尝试再起一个 baize（可能端口冲突报错）；此时先确认 8787 是否被别的程序占用。
+- 8787 被别的程序占用、或跑着**没有前端**的旧版时，壳会自动顺延到 8789/8791/8793/8795/8797，窗口加载实际端口；不会强行抢 8787。
 - electron-builder 首次打包需联网下载构建工具（NSIS/portable 工具链）。

@@ -123,6 +123,8 @@ Thumbs.db
 # 桌面端（Electron 壳）本地依赖/产物/凭据不入库，源码保留
 /desktop/node_modules/
 /desktop/baize.exe
+/desktop/_smoke_data/
+/desktop/_data/
 /desktop/config.json
 /desktop/dist/
 /desktop/jwt.key
