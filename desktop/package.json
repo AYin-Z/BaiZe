@@ -1,12 +1,14 @@
 {
   "name": "baize-desktop",
-  "version": "0.3.36",
+  "version": "0.3.37",
   "description": "Baize 桌面端（Electron 套壳）——双击拉起内嵌 baize 服务并打开管理界面",
   "main": "main.js",
   "author": "Aqr325",
   "license": "AGPL-3.0",
   "scripts": {
     "start": "electron .",
+    "dist:win": "electron-builder --win portable --x64",
+    "dist:linux": "electron-builder --linux AppImage deb --x64",
     "dist": "electron-builder"
   },
   "devDependencies": {
@@ -20,23 +22,41 @@
       "main.js",
       "package.json"
     ],
-    "extraResources": [
-      {
-        "from": "baize.exe",
-        "to": "baize.exe"
-      },
-      {
-        "from": "config.json",
-        "to": "config.json"
-      }
-    ],
     "win": {
       "target": [
         "portable"
+      ],
+      "extraResources": [
+        {
+          "from": "baize.exe",
+          "to": "baize.exe"
+        },
+        {
+          "from": "config.json",
+          "to": "config.json"
+        }
       ]
     },
     "portable": {
-      "artifactName": "Baize-Desktop-${version}.exe"
+      "artifactName": "Baize-Desktop-${version}-win-x64.exe"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "description": "Baize desktop shell — bundled baize server with embedded web console",
+      "extraResources": [
+        {
+          "from": "baize-linux-amd64",
+          "to": "baize"
+        },
+        {
+          "from": "config.json",
+          "to": "config.json"
+        }
+      ]
     }
   }
 }

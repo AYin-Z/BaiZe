@@ -28,16 +28,33 @@ npm install
 npm start          # 用 desktop/baize.exe 起壳
 ```
 
-## 打包
+## 打包（双平台）
+
+**Linux 版必须先交叉编译内嵌二进制**（bundle 里没有 exe 能跑）：
+
+```bash
+cd <repo-root>
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  go build -tags embedui -trimpath -ldflags "-s -w -buildid=" \
+  -o desktop/baize-linux-amd64 ./cmd/baize
+```
 
 ```bash
 cd desktop
-npm run dist       # electron-builder → dist/Baize-Desktop-v0.3.35.exe（portable 单 exe）
+npm run dist:win          # → dist/Baize-Desktop-<ver>-win-x64.exe（portable 单 exe）
+npm run dist:linux        # → AppImage + deb（仅 Linux 主机可用，见下）
 ```
 
-产物是便携单 exe，内含 baize.exe 与 config.json 资源，免安装。
-（config.json 必须一起打包，否则打包版 resolveConfigDir 只能落到 userData，
-baize 找不到数据库配置会启动即退出。）
+- **Windows**：portable 单 exe，内含 `baize.exe` + `config.json`，免安装。
+- **Linux**：`--linux dir` 可在任意平台出 `dist/linux-unpacked`（自解压即用）；
+  **AppImage / deb 必须在 Linux 主机上打**——electron-builder 的 app-builder
+  工具链在 Windows 上缺 linux-amd64 产物。在 Linux 上跑 `./build-linux.sh`。
+
+产物里 `config.json` 必须一起打包，否则打包版 `resolveConfigDir` 只能落到 userData，
+baize 找不到数据库配置会启动即退出。
+
+Linux 上打包资源区（AppImage 的 squashfs）只读，二进制可能没有执行位。
+壳会先探测 `X_OK`，不行就把 `baize` 复制到 `%APPDATA%/bin` 并 `chmod 755` 再启动。
 
 ## 冒烟测试（不装壳，直接验关键链路）
 

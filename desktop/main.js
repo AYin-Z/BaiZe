@@ -45,20 +45,43 @@ function checkHealth(url, timeoutMs = 1000) {
   });
 }
 
-// 解析捆绑的 baize.exe 路径。
+// 解析捆绑的 baize 二进制：Windows 是 baize.exe，Linux 是无扩展名的 baize。
 function resolveBaizeExe() {
-  if (process.env.BAIZE_EXE && fs.existsSync(process.env.BAIZE_EXE)) {
-    return process.env.BAIZE_EXE;
+  const name = process.platform === "win32" ? "baize.exe" : "baize";
+  const candidates = [];
+  if (process.env.BAIZE_EXE) {
+    candidates.push(process.env.BAIZE_EXE);
   }
-  const dev = path.join(__dirname, "baize.exe");
-  if (fs.existsSync(dev)) {
-    return dev;
+  candidates.push(path.join(__dirname, name)); // 开发目录
+  candidates.push(path.join(process.resourcesPath, name)); // 打包资源
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) {
+    return null;
   }
-  const packed = path.join(process.resourcesPath, "baize.exe");
-  if (fs.existsSync(packed)) {
-    return packed;
+
+  if (process.platform !== "linux") {
+    return found;
   }
-  return null;
+  // Linux：AppImage 的资源区是只读 squashfs，打包带过来的二进制可能没有执行位
+  // （chmod 会 EPERM）。复制一份到 userData 并授权，保证 spawn 不报 EACCES。
+  try {
+    fs.accessSync(found, fs.constants.X_OK);
+    return found;
+  } catch (_) {
+    /* 不可执行，继续复制授权 */
+  }
+  const binDir = path.join(app.getPath("userData"), "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  const target = path.join(binDir, name);
+  try {
+    fs.copyFileSync(found, target);
+    fs.chmodSync(target, 0o755);
+    console.log(`[baize-desktop] Linux: 资源内二进制不可执行，已授权副本 ${target}`);
+    return target;
+  } catch (err) {
+    console.error("[baize-desktop] Linux 授权副本失败:", err);
+    return found;
+  }
 }
 
 // baize 从 cwd/config.json 读数据库配置（host/user/dbname 字段组装 DSN）。
