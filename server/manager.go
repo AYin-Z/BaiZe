@@ -1196,6 +1196,10 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 	// 是否激活都对高危动作生效——A4 恒拒、A3/A2 额度耗尽即停、同指纹循环熔断。
 	g.SetActionBudget(guard.NewActionBudget(guard.DefaultActionBudgetA2, guard.DefaultActionBudgetA3))
 	g.SetLoopDetector(guard.NewLoopDetector(guard.DefaultLoopWindow, guard.DefaultLoopThreshold, nil))
+	// P1 四阶段证据：记录每次副作用提交的权威结果（operation_id → ok/failed/unknown）。
+	// 引擎在 model_error 重试前查询——结果未知则不盲重试（超时/取消/响应丢失时
+	// 不得按失败重跑，可能已生效）。
+	g.SetOperationLedger(guard.NewOperationLedger(0))
 	return &Task{
 		ID: strconv.FormatInt(pt.ID, 10), ExpID: pt.ExplorationID,
 		Name:       pt.Name,

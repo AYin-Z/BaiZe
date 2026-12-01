@@ -58,6 +58,11 @@ type Guard struct {
 	// is otherwise invisible to the tool-call boundary (供应链安全审计 §2.1:
 	// 恶意 skill 正文 = 提示注入面，位于 tool-call 防线盲区)。nil = no probe.
 	skillProbe func(name string) (content string, ok bool)
+	// opLedger records the authoritative result of each side-effect submission
+	// (P1 四阶段证据). The engine queries it before a model_error retry: an
+	// unknown outcome means "do not blindly re-run" (the operation may already
+	// have taken effect). nil = ledger not wired (chat/tests, legacy behavior).
+	opLedger *OperationLedger
 	// budget is the task's 动作分级爆炸半径预算(§5.4). When set, every tool call
 	// is classified to A0-A4 and spends the corresponding tier's allowance; A4 is
 	// always forbidden and exhausted tiers stop. nil = 分级门禁未启用(兼容旧行为).
@@ -84,6 +89,9 @@ func (g *Guard) SetFenceLoader(fn func() *Fence) { g.fenceLoader = fn }
 // name. When set, skill invocations additionally have their content evaluated
 // against user-configured deny rules (see checkSkillContent).
 func (g *Guard) SetSkillProbe(fn func(name string) (string, bool)) { g.skillProbe = fn }
+
+// SetOperationLedger wires the authoritative result ledger (P1). nil disables it.
+func (g *Guard) SetOperationLedger(l *OperationLedger) { g.opLedger = l }
 
 // SetActionBudget installs the task's 动作分级爆炸半径预算(§5.4). nil disables
 // the tier gate (legacy behavior).
@@ -126,6 +134,9 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 			return g.block(ev.ToolName, systemBlockMessage(err.Error()), "")
 		}
 	}
+	// P1 四阶段证据：提交副作用前登记 operation_id（结果待确认 pending），
+	// postToolUse 写权威结果，引擎在重试前据此判断"结果未知则不盲重试"。
+	g.recordOperation(ctx, ev, OpPending)
 	// Extract the shell-command surface for the audit log: Bash + the interactive-shell
 	// tools (shell_open's command, shell_send's text). Destructive/exfil gating is no
 	// longer hard-coded here — it now lives in the DB intercept rules, evaluated by
@@ -395,8 +406,21 @@ var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit
 
 // postToolUse is the Observer failure-attribution hook (G5): it classifies tool
 // results into blocked / error / ok so the planner can change strategy instead
-// of giving up at a WAF.
-func (g *Guard) postToolUse(_ context.Context, ev hook.Event) hook.Result {
+// of giving up at a WAF. It also writes the P1 authoritative result into the
+// operation ledger.
+func (g *Guard) postToolUse(ctx context.Context, ev hook.Event) hook.Result {
+	// P1 四阶段证据：写入权威结果。ctx 已取消（任务被暂停/取消）→ 结果无法确证，
+	// 标 unknown 而非 failed——不得据此按失败重跑（可能已生效但响应丢失）。
+	if g.opLedger != nil {
+		state := OpOK
+		switch {
+		case ctx.Err() != nil:
+			state = OpUnknown
+		case ev.IsError:
+			state = OpFailed
+		}
+		g.recordOperation(ctx, ev, state)
+	}
 	if ev.ToolName != "Bash" {
 		return hook.Result{}
 	}
@@ -411,6 +435,32 @@ func (g *Guard) postToolUse(_ context.Context, ev hook.Event) hook.Result {
 	g.attrib[class]++
 	g.mu.Unlock()
 	return hook.Result{}
+}
+
+// recordOperation writes a submission's result into the operation ledger, keyed
+// by the deterministic operation_id. No-ops when the ledger is unwired or the
+// context carries no task (chat/tests).
+func (g *Guard) recordOperation(ctx context.Context, ev hook.Event, state OperationState) {
+	if g.opLedger == nil {
+		return
+	}
+	taskID := intercept.TaskIDFromContext(ctx)
+	if taskID == "" {
+		return
+	}
+	opID := g.opLedger.OpID(taskID, ev.ToolName, ev.Input)
+	if state == OpPending {
+		g.opLedger.MarkPending(opID, taskID, ev.ToolName)
+	} else {
+		g.opLedger.Resolve(opID, taskID, ev.ToolName, state)
+	}
+}
+
+// HasUnknownOperation reports whether the task has any side-effect submission
+// whose outcome is unknown (or never confirmed). The engine checks this before a
+// model_error retry: true → do not blindly re-run.
+func (g *Guard) HasUnknownOperation(taskID string) bool {
+	return g.opLedger != nil && g.opLedger.HasUnknown(taskID)
 }
 
 // Attributions returns failure-attribution counts (Observer / G5).
