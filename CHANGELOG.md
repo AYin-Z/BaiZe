@@ -2,14 +2,20 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.3.38] - 2026-12-01
 
 ### 新增
 
-- Baize 桌面端（Electron 套壳，`desktop/`）：把 baize（单 exe = Web 管理界面 + Agent 控制台 + 流量录制代理）套成原生桌面应用——双击图标 → 探测 `http://127.0.0.1:8787/api/health`，已在跑则复用（壳不接管、关壳不停服务），未跑则 spawn 捆绑的 `baize.exe`（`-addr 127.0.0.1:8787` 强制仅本机、`-data %APPDATA%/Baize/data`、`-proxy 127.0.0.1:8788`，cwd 指向 config.json 所在目录以便读数据库配置）→ 轮询就绪（≤15s）→ 原生窗口加载管理界面；窗口全关仅收掉本壳启动的 baize。`desktop/main.js`（主进程）+ `package.json`（electron-builder portable 配置）+ `README.md`；`desktop/logic-test.js` 纯 Node 验证两分支（复用/spawn 就绪）。打包产物 `Baize-Desktop-v0.3.35.exe`（portable 单 exe，内含 baize.exe 资源）。后端零改动。
+- **Guard 安全差距落地（P0-P3，对照《Agent 运行时安全》差距清单，只降不升）**：把「执行代次」「四阶段证据」「LOG_ONLY 灰度」「检测器不可用」四条差距从纸面落到运行时——
+  - **P0 执行代次机制**：`engine.Pause` 推进任务代次（`generations` sync.Map + atomic.Uint64），`runIntent` 快照代次注入验证回调，`guard.preToolUse` 代次闸门**拒旧 Worker 副作用**（暂停后迟到的派发不再生效）。
+  - **P1 四阶段证据**：新增 `guard/operation.go` OperationLedger——稳定 `operation_id`（`taskID|tool|sha256(input)[:8]`）+ 状态机 `pending/ok/failed/unknown`，**防盲重试**（`unknown` 不重跑，避免同一高危动作重复执行）。
+  - **P2 LOG_ONLY 灰度**：`intercept_rules.mode`（`enforce`/`log_only`，幂等 ALTER），`handleDeny` 统一 deny 处理（`log_only` 旁路观察），审计记录**降级标记**。
+  - **P3 检测器不可用**：`Interceptor.Healthy()` 检查，A3/A4 在检测器失活时 **fail-safe 拒绝**（非静默放行），堵住「检测器挂了=不设防」。
+  - 新增 13 个测试（P0:3 + P1:5 + P2:1 + P3:2 + 其他），guard 全量绿。P4（执行环境关联）因单进程无沙箱/EDR 事件源、工具在 norma 内部无法注入 taskID 而**挂起**。
 
 ### 修复
 
+- **桌面端 Linux 三处自适应**：`resolveBaizeExe` 按 `process.platform` 选 `baize`/`baize.exe`；Linux 资源区只读+无执行位 → 复制到 `userData/bin` 并 `chmod 755`；`chrome-sandbox` 无 setuid → 自动加 `--no-sandbox`；`config.json` 不可写 → 复制 `userData` 作 cwd。
 - **Windows 跨平台静态分析（intercept）**：`expand.ListEnviron` 在 Windows 上把环境变量名大写化（`p=one`→`P=one`），而 bash 变量区分大小写，导致含循环变量的内联脚本（`bash -c "...$p..."`）误判 `unbound variable`、静默降级为「内联执行内容不确定」。新增 `caseSensitiveEnviron`（`caseSensitiveEnv`）替代两处调用（`inlineShellWords`/`constantWordFields`），Windows 与 Linux 行为一致。
 - **sed 路径解析（intercept/static_sed.go）**：两处把 `exec.LookPath` 解析出的可执行路径与硬编码 `/bin/sed`、`/usr/bin/sed`（及 `/bin/cat`、`/usr/bin/cat`）比较，Windows 上返回 `C:\...\sed.exe` 永不相等，导致 `generatedSedSnapshot`/`staticSedPrefixKnown` 判不定。改为按 basename（剥离 `.exe` 扩展名）比较，`nativeInterpreterFile` 仍校验真实 ELF/PE 二进制。
 - **测试跨平台健壮性**：symlink 需管理员/开发者模式 → `t.Skip`（`python_shell_environment_test.go`、`task_files_test.go`）；Windows 保留设备名 `nul` 作文件名 → 改 `nul-bytes`；Windows 反斜杠路径拼进 bash 命令 → `filepath.ToSlash`（`review_context_test.go`、`script_resolution_test.go`）。
@@ -18,6 +24,7 @@
 
 ### 新增
 
+- Baize 桌面端（Electron 套壳，`desktop/`）：把 baize（单 exe = Web 管理界面 + Agent 控制台 + 流量录制代理）套成原生桌面应用——双击图标 → 探测 `http://127.0.0.1:8787/api/health`，已在跑则复用（壳不接管、关壳不停服务），未跑则 spawn 捆绑的 `baize.exe`（`-addr 127.0.0.1:8787` 强制仅本机、`-data %APPDATA%/Baize/data`、`-proxy 127.0.0.1:8788`，cwd 指向 config.json 所在目录以便读数据库配置）→ 轮询就绪（≤15s）→ 原生窗口加载管理界面；窗口全关仅收掉本壳启动的 baize。`desktop/main.js`（主进程）+ `package.json`（electron-builder portable 配置）+ `README.md`；`desktop/logic-test.js` 纯 Node 验证两分支（复用/spawn 就绪）。打包产物 `Baize-Desktop-v0.3.35.exe`（portable 单 exe，内含 baize.exe 资源）。后端零改动。
 - 动作分级与爆炸半径预算（借《AI 渗透测试智能体·被测环境安全》§5）：新增 `guard/action_tier.go` 五级动作风险分级（A0 只读观测 / A1 低影响探测 / A2 有状态写入 / A3 高风险 / A4 禁止），判据由非 LLM 的确定性启发式按「就高不就低、按影响不按意图」计算——A4 硬拦（rm -rf / DROP / mkfs / dd 覆盘 / 反弹 shell / 勒索框架 / find -delete / del /S 等）、A3 提权横向与数据导出验证（sudo / ssh / mysqldump / curl -d@ 文件外传 / chmod 777 等）、A2 写入与单文件删除、A1 探测、A0 兜底；新增 `guard/action_budget.go` 每任务爆炸半径预算（A2≤5、A3≤1、A4 恒 0），`Spend` 原子扣减、耗尽即停、不因重试追加；装配点 `server/manager.go` 的 `taskFromPG` 为每个任务注入默认预算。判定匹配解析出的命令文本而非原始 JSON（`json.Marshal` 会把 `>` 转义成 `\u003e` 令重定向判据落空），易冲突命令名（passwd/crontab/git 等）加前后缀约束防 `/etc/passwd` 一类路径误判；非 shell 工具按工具名分级（Write/Edit→A2、Read/Grep→A0）。
 - 动作指纹死循环检测（§7.2）：新增 `guard/loop_detector.go` + `ActionFingerprint`——hash(目标+动作类型+关键参数)，同一指纹在 60s 窗口内出现 ≥3 次判定循环（仅对 A2+ 高危动作，避免误伤正常只读探测），触发平台熔断拦截；`Guard.tierGate` 在拦截链路统一执行预算扣减与循环检测，独立于 Fence，不论 Fence 是否激活都作用于高危动作。新增 `guard/action_tier_test.go`   覆盖分级/指纹/预算/循环（含就高不就低、窗口过期、负值关闭、nil 兼容）。
 - 群聊 lead 路由（hermes v0.22.7 移植，按房间可选）：`agent/group` 新增 lead 状态机——`routing=="lead"` 且消息未点名任何人时，lead Bot 先做一次路由 turn（`StatusRoute`），判定以 `room.routed` 事件记录（`target_member_id`/`assigned_by`）且**不广播**，被派成员经 `AssignedBy` 直接回应；点名消息（@handle/@all/@everyone）绕过 lead 照常解析；路由失败（无目标）回退 everyone 轮流，绝不死循环。`server/groups_api.go` 的 turn 循环新增 `StatusRoute` 分支执行 lead 判定。新增 `agent/group/lead.go` + `lead_test.go`。
