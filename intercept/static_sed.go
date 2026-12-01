@@ -148,7 +148,12 @@ func generatedSedSnapshot(stmt *syntax.Stmt, args []*syntax.Word, dir, target st
 		return "", "", false
 	}
 	executable, err = filepath.EvalSymlinks(executable)
-	if err != nil || (executable != "/bin/sed" && executable != "/usr/bin/sed") || !nativeInterpreterFile(executable) {
+	// Accept sed wherever the host puts it. Hard-coding /bin/sed or
+	// /usr/bin/sed fails on Windows, where the resolved path is a Windows
+	// path (e.g. C:\Program Files\Git\usr\bin\sed.exe) that can never equal
+	// the Unix names. The static command name is already verified to be
+	// "sed", and nativeInterpreterFile checks it is a real ELF/PE binary.
+	if err != nil || strings.TrimSuffix(filepath.Base(executable), filepath.Ext(executable)) != "sed" || !nativeInterpreterFile(executable) {
 		return "", "", false
 	}
 	program, known := staticWord(args[1])
@@ -312,7 +317,12 @@ func staticSedPrefixKnown(tree *syntax.File, target *syntax.Stmt, remaining *int
 					break
 				}
 				executable, err = filepath.EvalSymlinks(executable)
-				if err != nil || (executable != "/bin/"+base && executable != "/usr/bin/"+base) || !nativeInterpreterFile(executable) {
+				// Match by base name, not by a hard-coded /bin or /usr/bin
+				// path: on Windows the resolved path is a Windows path (e.g.
+				// C:\Program Files\Git\usr\bin\cat.exe) that can never equal
+				// the Unix names. nativeInterpreterFile still verifies a real
+				// ELF/PE binary, and the static command name is checked above.
+				if err != nil || strings.TrimSuffix(filepath.Base(executable), filepath.Ext(executable)) != base || !nativeInterpreterFile(executable) {
 					safe = false
 					break
 				}

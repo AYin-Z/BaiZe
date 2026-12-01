@@ -8,6 +8,12 @@
 
 - Baize 桌面端（Electron 套壳，`desktop/`）：把 baize（单 exe = Web 管理界面 + Agent 控制台 + 流量录制代理）套成原生桌面应用——双击图标 → 探测 `http://127.0.0.1:8787/api/health`，已在跑则复用（壳不接管、关壳不停服务），未跑则 spawn 捆绑的 `baize.exe`（`-addr 127.0.0.1:8787` 强制仅本机、`-data %APPDATA%/Baize/data`、`-proxy 127.0.0.1:8788`，cwd 指向 config.json 所在目录以便读数据库配置）→ 轮询就绪（≤15s）→ 原生窗口加载管理界面；窗口全关仅收掉本壳启动的 baize。`desktop/main.js`（主进程）+ `package.json`（electron-builder portable 配置）+ `README.md`；`desktop/logic-test.js` 纯 Node 验证两分支（复用/spawn 就绪）。打包产物 `Baize-Desktop-v0.3.35.exe`（portable 单 exe，内含 baize.exe 资源）。后端零改动。
 
+### 修复
+
+- **Windows 跨平台静态分析（intercept）**：`expand.ListEnviron` 在 Windows 上把环境变量名大写化（`p=one`→`P=one`），而 bash 变量区分大小写，导致含循环变量的内联脚本（`bash -c "...$p..."`）误判 `unbound variable`、静默降级为「内联执行内容不确定」。新增 `caseSensitiveEnviron`（`caseSensitiveEnv`）替代两处调用（`inlineShellWords`/`constantWordFields`），Windows 与 Linux 行为一致。
+- **sed 路径解析（intercept/static_sed.go）**：两处把 `exec.LookPath` 解析出的可执行路径与硬编码 `/bin/sed`、`/usr/bin/sed`（及 `/bin/cat`、`/usr/bin/cat`）比较，Windows 上返回 `C:\...\sed.exe` 永不相等，导致 `generatedSedSnapshot`/`staticSedPrefixKnown` 判不定。改为按 basename（剥离 `.exe` 扩展名）比较，`nativeInterpreterFile` 仍校验真实 ELF/PE 二进制。
+- **测试跨平台健壮性**：symlink 需管理员/开发者模式 → `t.Skip`（`python_shell_environment_test.go`、`task_files_test.go`）；Windows 保留设备名 `nul` 作文件名 → 改 `nul-bytes`；Windows 反斜杠路径拼进 bash 命令 → `filepath.ToSlash`（`review_context_test.go`、`script_resolution_test.go`）。
+
 ## [0.3.35] - 2026-11-29
 
 ### 新增

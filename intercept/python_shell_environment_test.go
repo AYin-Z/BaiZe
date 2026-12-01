@@ -25,7 +25,11 @@ func TestPythonPrecedingShellEffectsWithoutExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(python, filepath.Join(bin, "python3")); err != nil {
-		t.Fatal(err)
+		// Creating symlinks needs SeCreateSymbolicLinkPrivilege on Windows
+		// (admin or developer mode). This host cannot exercise the symlinked
+		// interpreter scenario, so the fixture is unusable; skip instead of
+		// failing the suite on an environment limitation.
+		t.Skipf("symlink not permitted on this host: %v", err)
 	}
 	t.Setenv("PATH", bin)
 	for _, k := range []string{"PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSAFEPATH"} {

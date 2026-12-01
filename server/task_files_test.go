@@ -113,7 +113,10 @@ func TestTaskFilesSymlinkIsolationAndZip(t *testing.T) {
 	taskFileWrite(t, outside, "secret.txt", []byte("SECRET"))
 	for name, target := range map[string]string{"escape.txt": filepath.Join(outside, "secret.txt"), "escape-dir": outside, "inside": "nested/hello.txt"} {
 		if err := os.Symlink(target, filepath.Join(run, name)); err != nil {
-			t.Fatal(err)
+			// Windows needs SeCreateSymbolicLinkPrivilege (admin/dev mode).
+			// Without it the isolation fixture cannot be built; skip rather
+			// than fail the suite on an environment limitation.
+			t.Skipf("symlink not permitted on this host: %v", err)
 		}
 	}
 	for _, name := range []string{"escape.txt", "escape-dir/secret.txt"} {
@@ -177,7 +180,7 @@ func TestTaskFilesSymlinkIsolationAndZip(t *testing.T) {
 	// A symlink used as the task root must not be followed either.
 	s.m.tasks["314"] = &Task{ID: "314"}
 	if err := os.Symlink(outside, filepath.Join(filepath.Dir(run), "314")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlink not permitted on this host: %v", err)
 	}
 	if r := get("314", "read", "secret.txt"); r.Code == 200 {
 		t.Fatal("task root escaped")
@@ -191,7 +194,7 @@ func TestTaskFilesTextAndPreview(t *testing.T) {
 		binary, large bool
 	}{
 		{"empty", nil, false, false}, {"utf8", []byte("文本\n"), false, false},
-		{"nul", []byte{'a', 0}, true, false}, {"invalid", []byte{0xff}, true, false},
+		{"nul-bytes", []byte{'a', 0}, true, false}, {"invalid", []byte{0xff}, true, false},
 		{"boundary", bytes.Repeat([]byte{'a'}, maxWorkspaceRead), false, false},
 		{"large", bytes.Repeat([]byte{'a'}, maxWorkspaceRead+1), true, true},
 	}
