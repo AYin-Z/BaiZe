@@ -103,6 +103,13 @@ type Engine struct {
 	paused   sync.Map // taskID -> bool, user-paused (planner + workers idle but loops alive)
 	deleting sync.Map // taskID -> bool, delete barrier (no new task-owned writes)
 	dropCnt  sync.Map // taskID -> *int64, running count of dropped (unpersistable) activity records
+	// generations is the per-task execution-generation counter (taskID -> *atomic.Uint64).
+	// Pause advances it; a worker snapshots it when it claims an intent, and the
+	// guard re-validates before every side-effect submission. A worker whose
+	// snapshot is stale (the task was paused since it claimed) has every subsequent
+	// tool call rejected — the old worker cannot push a new side effect after a
+	// pause/resume cycle, closing the "check passed, then paused, then committed" race.
+	generations sync.Map
 
 	// deleteMu makes installing the delete barrier atomic with registering a new
 	// task operation. Once BeginDelete returns, every admitted writer is reflected
@@ -187,9 +194,27 @@ func (e *Engine) nextPlannerRound(taskID string) int {
 
 // Pause stops a task: marks it paused AND cancels any in-flight planner/worker run
 // for it (a long worker.Execute would otherwise keep going until it finishes).
+// It also advances the task's execution generation so an already-claimed old
+// worker is rejected at its next side-effect submission (see WithGenerationCheck).
 func (e *Engine) Pause(taskID string, cause error) {
 	e.paused.Store(taskID, true)
+	e.nextGeneration(taskID)
 	e.cancelExec(taskID, cause)
+}
+
+// nextGeneration advances a task's execution generation and returns the new value.
+// Called on every Pause. Generation is 0 before the first pause, then 1-based.
+func (e *Engine) nextGeneration(taskID string) uint64 {
+	v, _ := e.generations.LoadOrStore(taskID, new(atomic.Uint64))
+	return v.(*atomic.Uint64).Add(1)
+}
+
+// generation returns a task's current execution generation (0 = never paused).
+func (e *Engine) generation(taskID string) uint64 {
+	if v, ok := e.generations.Load(taskID); ok {
+		return v.(*atomic.Uint64).Load()
+	}
+	return 0
 }
 
 // BeginDelete installs an execution barrier before task data/files are removed.
@@ -298,6 +323,7 @@ func (e *Engine) StopTask(taskID string) {
 	e.llmCalls.Delete(taskID)
 	e.paused.Delete(taskID)
 	e.dropCnt.Delete(taskID)
+	e.generations.Delete(taskID)
 	e.plannerRound.Delete(taskID)
 	e.settling.Delete(taskID)
 	e.deadline.Delete(taskID)
@@ -1140,6 +1166,16 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	label := fmt.Sprintf("%s · #%d", name, iid)
 	workCtx = intercept.WithTaskContext(workCtx, t.ID, label, taskEmit)
+	// P0 执行代次：领取意图时快照当前代次，guard 每次提交副作用前重新验证。
+	// 任务被暂停（代次推进）后，本 work 的所有后续工具调用都被拒绝——堵住
+	// "检查通过后、业务提交前才暂停"的竞态，旧 Worker 不能再推新副作用。
+	workGen := e.generation(t.ID)
+	workCtx = intercept.WithGenerationCheck(workCtx, func() error {
+		if cur := e.generation(t.ID); cur != workGen {
+			return fmt.Errorf("任务执行代次已推进（%d→%d），本次副作用拒绝：任务被暂停后旧 Worker 已失效", workGen, cur)
+		}
+		return nil
+	})
 	// nudges 有意建在 model_error 重跑循环之外:空转续跑的上限是「这条意图」的总量，
 	// 重跑一轮不该把额度清零重来。
 	hooks := steerHooks{

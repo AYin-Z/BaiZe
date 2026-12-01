@@ -118,6 +118,14 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 func (g *Guard) Hooks() *hook.Registry { return g.reg }
 
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
+	// P0 执行代次闸门：提交任何副作用前，先验证本 work 的执行代次仍有效。
+	// 任务被暂停（engine.Pause 推进代次）后，旧 Worker 的后续工具调用全部拒绝，
+	// 从根上堵住"检查通过后、业务提交前才暂停"的竞态——旧 Worker 不能再推新副作用。
+	if check := intercept.GenerationCheckFromContext(ctx); check != nil {
+		if err := check(); err != nil {
+			return g.block(ev.ToolName, systemBlockMessage(err.Error()), "")
+		}
+	}
 	// Extract the shell-command surface for the audit log: Bash + the interactive-shell
 	// tools (shell_open's command, shell_send's text). Destructive/exfil gating is no
 	// longer hard-coded here — it now lives in the DB intercept rules, evaluated by

@@ -99,6 +99,35 @@ func WorkCancelFromContext(ctx context.Context) func() {
 	return f
 }
 
+// genCheckCtxKey stores the execution-generation revalidation callback. The
+// engine snapshots the task's execution generation when a worker claims an
+// intent, and injects a callback that re-reads the CURRENT generation; the guard
+// calls it before EVERY side-effect submission. If the task was paused in the
+// meantime (generation advanced), the callback returns a non-nil error and the
+// guard rejects the submission — so an OLD worker can never push a new side
+// effect after its task was paused and resumed, closing the "check passed, then
+// paused, then committed" race.
+type genCheckCtxKey int
+
+const genCheckKey genCheckCtxKey = 4
+
+// WithGenerationCheck injects a per-work execution-generation validator. check is
+// called by the guard before any tool call executes; returning non-nil rejects
+// the call. nil disables the check.
+func WithGenerationCheck(ctx context.Context, check func() error) context.Context {
+	if check == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, genCheckKey, check)
+}
+
+// GenerationCheckFromContext returns the injected generation validator (nil if
+// absent, meaning "no generation gate").
+func GenerationCheckFromContext(ctx context.Context) func() error {
+	f, _ := ctx.Value(genCheckKey).(func() error)
+	return f
+}
+
 // compiledRule is an InterceptRule with the regex pre-compiled (nil for string rules).
 type compiledRule struct {
 	db.InterceptRule
