@@ -198,10 +198,9 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		// 用户配置 deny 规则最严先判（与 Fence 禁止清单同级硬约束）。
 		if g.interceptor != nil && g.interceptor.IsToolEnabled(ev.ToolName) {
 			if dec, matched := g.interceptor.Match(ev.ToolName, ev.Input); matched && dec.Action == "deny" {
-				g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "denied")
-				res := g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
-				g.maybeStopWorker(ctx, dec)
-				return res
+				if res, handled := g.handleDeny(ctx, ev, dec, convID); handled {
+					return res
+				}
 			}
 		}
 		switch fence.Classify(ev.ToolName, ev.Input) {
@@ -225,10 +224,9 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	// --- 2. 无 Fence（或未激活）：旧「deny 清单→全量升级人工审批」。 ---
 	if g.hasDenyConstraint != nil && g.hasDenyConstraint() && g.interceptor != nil {
 		if dec, matched := g.interceptor.Match(ev.ToolName, ev.Input); matched && dec.Action == "deny" {
-			g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "denied")
-			res := g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
-			g.maybeStopWorker(ctx, dec)
-			return res
+			if res, handled := g.handleDeny(ctx, ev, dec, convID); handled {
+				return res
+			}
 		}
 		return g.askWithDecision(ctx, ev, intercept.Decision{
 			Action:   "ask",
@@ -487,6 +485,30 @@ func (g *Guard) maybeStopWorker(ctx context.Context, dec intercept.Decision) {
 	if stop := intercept.WorkCancelFromContext(ctx); stop != nil {
 		stop()
 	}
+}
+
+// handleDeny 处理一条 deny 决策。返回 (result, handled)：handled=true 表示已
+// 处理（enforce=block / log_only=放行），调用方应返回 result。
+//
+// P2 LOG_ONLY 灰度：mode=log_only 的 deny 命中后**评估但不拒绝**（旁路观察），
+// 记录 would-be-deny 审计 + 告警，不触发 stop_worker，调用继续执行。用于新规则
+// 先观察再启用 ENFORCE（参照 AWS AgentCore LOG_ONLY/ENFORCE）。enforce（默认）
+// 走原有拦截 + 可选 stop_worker 熔断。
+func (g *Guard) handleDeny(ctx context.Context, ev hook.Event, dec intercept.Decision, convID int64) (hook.Result, bool) {
+	if dec.Mode == "log_only" {
+		g.record(ev.ToolName, "observe",
+			"[log_only 旁路观察] 规则["+dec.RuleName+"]命中但未拒绝："+dec.Message, "")
+		if g.interceptor != nil {
+			g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "observed")
+		}
+		return hook.Result{}, true // 放行（观察期不拦截）
+	}
+	if g.interceptor != nil {
+		g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "denied")
+	}
+	res := g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
+	g.maybeStopWorker(ctx, dec)
+	return res, true
 }
 
 func (g *Guard) block(tool, reason, cmd string) hook.Result {

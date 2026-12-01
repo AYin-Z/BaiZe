@@ -175,7 +175,7 @@ func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.CreateInterceptRule(req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction, req.StopWorker)
+	rule, err := pg.CreateInterceptRule(req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction, req.StopWorker, req.Mode)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -184,7 +184,7 @@ func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 	auditInterceptConfig(r, interceptConfigEvent{
 		Op:     "create_rule",
 		Target: req.Name,
-		Detail: "action=" + req.Action + " enabled=" + boolStr(req.Enabled) + " match=" + req.MatchTarget + "/" + req.MatchType + " stop_worker=" + boolStr(req.StopWorker),
+		Detail: "action=" + req.Action + " enabled=" + boolStr(req.Enabled) + " match=" + req.MatchTarget + "/" + req.MatchType + " stop_worker=" + boolStr(req.StopWorker) + " mode=" + effectiveMode(req.Mode),
 	})
 	writeJSON(w, 200, rule)
 }
@@ -208,18 +208,19 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.UpdateInterceptRule(id, req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction, req.StopWorker)
+	rule, err := pg.UpdateInterceptRule(id, req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction, req.StopWorker, req.Mode)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	s.m.interceptor.Invalidate()
-	// 降级信号：内置规则被改为 allow / 被禁用，或动作从 deny 削弱为 allow/ask。
-	degrade := (isBuiltinRule(req.Name) && (!req.Enabled || req.Action == "allow")) || req.Action == "allow"
+	// 降级信号：内置规则被改为 allow / 被禁用，或动作从 deny 削弱为 allow/ask，
+	// 或规则被切到 log_only 旁路观察（enforce→log_only 即安全降级，需审计留痕）。
+	degrade := (isBuiltinRule(req.Name) && (!req.Enabled || req.Action == "allow")) || req.Action == "allow" || req.Mode == "log_only"
 	ev := interceptConfigEvent{
 		Op:      "update_rule",
 		Target:  req.Name,
-		Detail:  "id=" + strconv.FormatInt(id, 10) + " action=" + req.Action + " enabled=" + boolStr(req.Enabled) + " stop_worker=" + boolStr(req.StopWorker),
+		Detail:  "id=" + strconv.FormatInt(id, 10) + " action=" + req.Action + " enabled=" + boolStr(req.Enabled) + " stop_worker=" + boolStr(req.StopWorker) + " mode=" + effectiveMode(req.Mode),
 		Degrade: degrade,
 	}
 	if degrade {
@@ -646,6 +647,9 @@ type interceptRuleReq struct {
 	TimeoutSeconds int    `json:"timeout_seconds"`
 	TimeoutAction  string `json:"timeout_action"`
 	StopWorker     bool   `json:"stop_worker"`
+	// Mode is the enforcement mode (P2 LOG_ONLY 灰度): ""/"enforce" 默认正常拒绝，
+	// "log_only" 旁路观察。仅 deny 规则有意义；allow/ask 规则忽略。
+	Mode string `json:"mode"`
 }
 
 func validateInterceptRuleReq(req interceptRuleReq) error {
@@ -675,7 +679,20 @@ func validateInterceptRuleReq(req interceptRuleReq) error {
 			return fmt.Errorf("pattern 不是有效正则：%w", err)
 		}
 	}
+	switch req.Mode {
+	case "", "enforce", "log_only":
+	default:
+		return fmt.Errorf("mode 必须是 enforce 或 log_only")
+	}
 	return nil
+}
+
+// effectiveMode 把空 mode 归一为默认 enforce（DB 列默认值一致）。
+func effectiveMode(m string) string {
+	if m == "" {
+		return "enforce"
+	}
+	return m
 }
 
 func (s *Server) interceptDetail(w http.ResponseWriter, r *http.Request) {

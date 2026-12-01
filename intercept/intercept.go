@@ -375,6 +375,9 @@ type Decision struct {
 	TimeoutSeconds   int
 	TimeoutAction    string // "deny" | "allow"
 	StopWorker       bool   // deny 命中后取消本意图(Worker/沙箱)并禁自动重试
+	// Mode is the enforcement mode (P2 LOG_ONLY 灰度): ""/"enforce" = 正常拒绝；
+	// "log_only" = 命中后评估但不拒绝（旁路观察）。供 guard 判定是否真正 block。
+	Mode string
 }
 
 // --- LLM fallback judge ---
@@ -673,16 +676,17 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 				msg = defaultMessage(r.Action, r.Name)
 			}
 			configJSON, _ := json.Marshal(r.InterceptRule)
-			return Decision{
-				RuleName: r.Name, ConfigDigest: digestInput(configJSON),
-				Action:         r.Action,
-				Message:        msg,
-				RuleID:         r.ID,
-				TimeoutEnabled: r.TimeoutEnabled,
-				TimeoutSeconds: r.TimeoutSeconds,
-				TimeoutAction:  r.TimeoutAction,
-				StopWorker:     r.StopWorker,
-			}, true
+		return Decision{
+			RuleName: r.Name, ConfigDigest: digestInput(configJSON),
+			Action:         r.Action,
+			Message:        msg,
+			RuleID:         r.ID,
+			TimeoutEnabled: r.TimeoutEnabled,
+			TimeoutSeconds: r.TimeoutSeconds,
+			TimeoutAction:  r.TimeoutAction,
+			StopWorker:     r.StopWorker,
+			Mode:           r.Mode,
+		}, true
 		}
 	}
 	return Decision{}, false

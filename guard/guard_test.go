@@ -40,6 +40,43 @@ func TestPreToolUsePassthrough(t *testing.T) {
 
 var _ = hook.PreToolUse
 
+// TestLogOnlyDenyObservesNotBlocks verifies P2 LOG_ONLY 灰度：log_only 的 deny
+// 命中后**评估但不拒绝**（旁路观察，记录 observe 审计），enforce 的 deny 正常拦截。
+func TestLogOnlyDenyObservesNotBlocks(t *testing.T) {
+	g := New()
+	input, _ := json.Marshal(map[string]string{"command": "rm -rf /"})
+	ev := hook.Event{ToolName: "Bash", Input: input}
+
+	// log_only deny → 放行（不 block）。
+	decLogOnly := intercept.Decision{Action: "deny", Mode: "log_only", RuleName: "r1", Message: "observe"}
+	res, handled := g.handleDeny(context.Background(), ev, decLogOnly, 0)
+	if !handled {
+		t.Fatal("log_only deny should be handled")
+	}
+	if res.Decision == "block" {
+		t.Fatalf("log_only deny must pass through, got block: %s", res.Message)
+	}
+
+	// enforce deny → 拦截。
+	decEnforce := intercept.Decision{Action: "deny", Mode: "enforce", RuleName: "r2", Message: "block"}
+	res2, handled2 := g.handleDeny(context.Background(), ev, decEnforce, 0)
+	if !handled2 || res2.Decision != "block" {
+		t.Fatalf("enforce deny should block (handled=%v res=%v)", handled2, res2.Decision)
+	}
+
+	// 审计应记录 observe 动作（旁路观察留痕）。
+	found := false
+	for _, a := range g.Audit() {
+		if a.Action == "observe" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("log_only deny should record an observe audit entry")
+	}
+}
+
 // TestPreToolUseGenerationGate verifies the P0 execution-generation gate: a work
 // whose generation validator returns non-nil (the task was paused since it
 // claimed the intent) is rejected at the very top of PreToolUse — before any

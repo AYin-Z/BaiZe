@@ -1147,10 +1147,14 @@ CREATE TABLE IF NOT EXISTS intercept_rules (
     -- stop_worker: deny 命中后同步取消本意图(Worker/沙箱)并停止自动重试。
     -- 仅对「反制上线/恶意外发」类 deny 规则开启(见 docs 白泽-反蜜罐 §3 DENY 熔断)。
     stop_worker     BOOLEAN NOT NULL DEFAULT false,
+    -- mode: P2 LOG_ONLY 灰度——"enforce"(默认) 命中即拒绝；"log_only" 命中后
+    -- 评估但不拒绝(旁路观察，记录 would-be-deny 审计+告警)，用于新规则灰度上线。
+    mode            TEXT    NOT NULL DEFAULT 'enforce' CHECK (mode IN ('enforce', 'log_only')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE intercept_rules ADD COLUMN IF NOT EXISTS stop_worker BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE intercept_rules ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'enforce';
 DROP TRIGGER IF EXISTS trg_intercept_rules_upd ON intercept_rules;
 CREATE TRIGGER trg_intercept_rules_upd BEFORE UPDATE ON intercept_rules
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();

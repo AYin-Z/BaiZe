@@ -25,7 +25,7 @@ func TestInterceptRuleStopWorkerRoundTrip(t *testing.T) {
 	// Create with stop_worker on (a counter-measure deny rule).
 	created, err := d.CreateInterceptRule(
 		"test-stop-worker", "tool_input", "string", "stop-worker-probe",
-		"deny", "deny 熔断测试", 1, true, false, 0, "deny", true)
+		"deny", "deny 熔断测试", 1, true, false, 0, "deny", true, "")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestInterceptRuleStopWorkerRoundTrip(t *testing.T) {
 	updated, err := d.UpdateInterceptRule(
 		created.ID, created.Name, created.MatchTarget, created.MatchType, created.Pattern,
 		created.Action, created.Message, created.Priority, created.Enabled,
-		created.TimeoutEnabled, created.TimeoutSeconds, created.TimeoutAction, false)
+		created.TimeoutEnabled, created.TimeoutSeconds, created.TimeoutAction, false, "")
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
