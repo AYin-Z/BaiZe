@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/baize/intercept"
@@ -39,6 +40,48 @@ func TestPreToolUsePassthrough(t *testing.T) {
 }
 
 var _ = hook.PreToolUse
+
+// TestDetectorUnavailableFailsHighRisk verifies P3 检测器不可用降级: when the
+// intercept rule cache failed to load (detector unavailable), high-risk actions
+// fail safe (deny) instead of silently passing, and low-risk actions pass with
+// an observe trace. This is the "detector down ≠ unlimited" acceptance case.
+func TestDetectorUnavailableFailsHighRisk(t *testing.T) {
+	g := New()
+	g.healthyFn = func() bool { return false } // 模拟检测器不可用（规则加载失败）
+
+	// A4 高危：递归删除 → fail-safe 拒绝。
+	input, _ := json.Marshal(map[string]string{"command": "rm -rf /var/www"})
+	blocked, _, _ := g.Hooks().PreToolUse(context.Background(), "Bash", input)
+	if !blocked {
+		t.Error("high-risk action (A4) must fail safe when detector is unavailable")
+	}
+
+	// A0 低危：ls → 放行但留痕告警。
+	input2, _ := json.Marshal(map[string]string{"command": "ls -la"})
+	blocked2, _, _ := g.Hooks().PreToolUse(context.Background(), "Bash", input2)
+	if blocked2 {
+		t.Error("low-risk action should pass when detector is unavailable")
+	}
+	found := false
+	for _, a := range g.Audit() {
+		if a.Action == "observe" && strings.Contains(a.Reason, "检测器不可用") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("detector-unavailable should record an observe trace for low-risk pass")
+	}
+}
+
+// TestDetectorHealthyByDefault verifies the default probe path: nil interceptor
+// is treated as healthy (compat with legacy passthrough), so no false fail-safe.
+func TestDetectorHealthyByDefault(t *testing.T) {
+	g := New()
+	if !g.detectorHealthy() {
+		t.Error("nil interceptor should be treated as healthy (no false fail-safe)")
+	}
+}
 
 // TestLogOnlyDenyObservesNotBlocks verifies P2 LOG_ONLY 灰度：log_only 的 deny
 // 命中后**评估但不拒绝**（旁路观察，记录 observe 审计），enforce 的 deny 正常拦截。

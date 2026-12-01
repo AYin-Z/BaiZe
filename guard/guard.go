@@ -63,6 +63,10 @@ type Guard struct {
 	// unknown outcome means "do not blindly re-run" (the operation may already
 	// have taken effect). nil = ledger not wired (chat/tests, legacy behavior).
 	opLedger *OperationLedger
+	// healthyFn overrides the detector-health probe (P3 检测器不可用降级).
+	// nil = default (g.interceptor.Healthy()). Tests inject a failing probe to
+	// verify the fail-safe path without a DB.
+	healthyFn func() bool
 	// budget is the task's 动作分级爆炸半径预算(§5.4). When set, every tool call
 	// is classified to A0-A4 and spends the corresponding tier's allowance; A4 is
 	// always forbidden and exhausted tiers stop. nil = 分级门禁未启用(兼容旧行为).
@@ -169,6 +173,16 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	convID := intercept.ConvIDFromContext(ctx)
+
+	// P3 检测器不可用降级：拦截规则加载失败（DB 异常）时，检测器不可用 ≠ "无限制"。
+	// 高危动作按安全默认拒绝（fail-safe），低危放行但留痕告警——避免静默放行。
+	if !g.detectorHealthy() {
+		tier := ClassifyAction(ev.ToolName, ev.Input)
+		if tier >= TierA3 {
+			return g.block(ev.ToolName, systemBlockMessage("安全检测器不可用（拦截规则加载失败），高危动作按安全默认拒绝"), "")
+		}
+		g.record(ev.ToolName, "observe", "安全检测器不可用，低风险动作放行但请检查规则加载状态", "")
+	}
 
 	// --- 0. skill 正文拦截：恶意 skill 的正文=提示注入面，tool-call 边界看不到。
 	// skill 被 invoke 时其 Instructions 进入 agent 上下文；这里用用户配置的 deny
@@ -485,6 +499,16 @@ func (g *Guard) maybeStopWorker(ctx context.Context, dec intercept.Decision) {
 	if stop := intercept.WorkCancelFromContext(ctx); stop != nil {
 		stop()
 	}
+}
+
+// detectorHealthy reports whether the intercept detector is available (P3).
+// A failed rule load must fail safe, not silently allow. nil interceptor (chat/
+// tests) is treated as healthy to preserve legacy passthrough behavior.
+func (g *Guard) detectorHealthy() bool {
+	if g.healthyFn != nil {
+		return g.healthyFn()
+	}
+	return g.interceptor == nil || g.interceptor.Healthy()
 }
 
 // handleDeny 处理一条 deny 决策。返回 (result, handled)：handled=true 表示已

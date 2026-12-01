@@ -660,6 +660,14 @@ func judgeActionLabel(action string) string {
 	}
 }
 
+// Healthy reports whether the rule cache loaded successfully (P3 检测器不可用降级).
+// It differs from "no rules" (a valid empty list): a load failure means the
+// detector is UNAVAILABLE and callers must fail safe rather than silently allow.
+func (i *Interceptor) Healthy() bool {
+	_, err := i.rules()
+	return err == nil
+}
+
 // Match evaluates the rule list (priority DESC) against a tool call.
 // Returns (Decision, true) for the first matching enabled rule, or
 // (Decision{}, false) if no rule matches.
