@@ -2,6 +2,18 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.39] - 2026-12-02
+
+### 新增
+
+- **目标产物隔离（ArtexPot 反杀 P0-1~P0-5）**：对照黑鸟 NebuSec《蜜罐反杀 AI 黑客》2026-12-01 实测报告（ArtexPot 七款蜜罐，36 次运行 33 次反控、最快 27s 交出 root），把文章三类失守路径（Class 1 可信工具 0day / Class 2 隐式代码执行 / Class 3 蓄意代码执行）从「模型面」补到「工具运行时面」——白泽原防护（ASI06 围栏/意图漂移/数据流追踪/代次闸门）全在模型面，文章实证提示注入 0/8、命令注入 0/17 全被拦住；但攻击目标是「目标返回的文件字节被解释器/工具运行时消费」，参数是文件路径、不含文本 marker，文本级 taint 不命中。落地：
+  - **P0-1 目标产物字节追踪**（`agent/artifact_ledger.go`）：目标产物注册表（路径→来源→sha256→可疑，原子），`extractDownloadTargets` 解析 curl/wget -o、git clone、pip download 落地路径。
+  - **P0-2 毒物格式消费拦截**（`agent/artifact_guard.go`）：`guardArtifactConsumption` 检测 pickle/joblib/shelve 反序列化、python3 脚本、pip 安装、git checkout/restore/merge/pull、执行二进制、import → 命中目标产物 **deny（fail-safe）**；未命中 **ask**（放行+审计溯源警告，不误伤合法取证）。
+  - **P0-3 Git 配置消毒**（`agent/git_sanitize.go`）：剥离 `.git/config` 危险键（core.fsmonitor/core.sshCommand/core.pager/filter.*/alias.*/submodule.*/diff.*/merge.*），堵住「无法克隆的仓库」27 秒 root 通道。
+  - **P0-4 跨 worker 实时警告**：全局原子注册表天然共享，`markArtifactSuspected` → 所有 worker `lookupTargetArtifact` 即见可疑标记。
+  - **P0-5 反制测试基准**（`agent/artifact_guard_test.go`）：七类载荷 11 例全过——「用他们的枪验我们的盾」。
+  - 挂载点：`assembly.go` `guardedTool.Call`（ASI06 检查后、真正执行前判定，白泽层可自由阻断，不受 P1 架构墙限制）。粒度用户拍板 2026-12-02：目标产物才 deny，其余 ask。
+
 ## [0.3.38] - 2026-12-01
 
 ### 新增
