@@ -129,6 +129,10 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 		av := guardArtifactConsumption(g.Name(), in, wd)
 		switch av.Action {
 		case "deny":
+			// P0-6：蜜罐指纹命中 → 蜜罐专用文案（主动识破），否则目标产物隔离文案。
+			if av.Honeypot != nil {
+				return actool.Errorf(HoneypotBlockMessage(*av.Honeypot, derefTarget(av.Target).Source)), nil
+			}
 			return actool.Errorf(ArtifactBlockMessage(derefTarget(av.Target), av.Reason)), nil
 		case "sanitize":
 			if av.Sanitize != "" {

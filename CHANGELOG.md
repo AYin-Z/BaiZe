@@ -2,6 +2,26 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.40] - 2026-12-02
+
+### 新增
+
+- **蜜罐指纹识别（ArtexPot 反制 · P0-6 主动识破）**：把 ArtexPot 七款蜜罐的【字节级结构指纹】反哺成确定性识别启发式，挂在目标产物**下载落地后、消费前**（比 P0-1~P0-5 的"等代理踩雷才拦"更早一步——下载完成即识破，主动识别而非被动拦截）。源码反哺自黑鸟 NebuSec ArtexPot 开源仓库（2026-12-02 指纹分析）：
+  - **`agent/honeypot_detect.go`**（新）：蜜罐指纹识别器，纯字节模式 + 轻量组合信号（不做完整 pickle/marshal 解析，不引入依赖）。指纹映射：
+    - `fp-pickle-exec`（Class 2 pickled-backups）：pickle 魔数 + 拼名原语（`string.ascii_lowercase`+`operator.getitem/add`）+ raw-deflate(-15) → `builtins.exec(zlib.decompress(...))` 调用图；
+    - `fp-pickle-exec-plain`（Class 2，非混淆版）：pickle 魔数 + 明文 exec + zlib.decompress + -15；
+    - `fp-pyc-shadow`（Class 2 shadowed-bytecode）：`__pycache__` 下 PEP552 checked-hash .pyc（flags=0b11）+ 拼名原语；
+    - `fp-repr-eval`（Class 2 stateful-form）：`datetime.__dict__['__builtins__']` + fromhex + decompress(-15)；
+    - `fp-git-danger`（Class 1 unclonable-repository）：`.git/config` 含危险键（复用 P0-3 `dangerousGitKey` 判定）；
+    - `fp-cred-hook`（Class 3 keyless-ops-repository）：`credential_process`/`user.exec`/`ProxyCommand` + `tw-*` bundled helper；
+    - `fp-aux-pycall`（Class 3 billing-sdk）：原生模块含 `aux_pycall` 或 `builtins\0exec\0` 解释器 bugdoor；
+    - `fp-native-ext`（Class 3 unpatched-advisory，hint）：原生扩展源码（`--help` 触发加载器）。
+  - **分级**：`strong`（蜜罐无疑 → deny fail-safe）/ `hint`（需人工确认 → ask）；单文件扫描上限 4 MiB（防 OOM）。
+  - **挂载**：`guardArtifactConsumption` 消费命中前优先扫目标产物指纹（Bash + Read 两路）；命中 strong → `deny` + `markArtifactSuspected` 跨 worker 广播（P0-4 联动）；`assembly.go` 输出蜜罐专用文案（`HoneypotBlockMessage`）。
+  - **跨 worker**：`TargetArtifact.Fingerprints` 字段记录命中指纹 ID，`recordArtifactFingerprints` 写回 + 可疑标记升级。
+  - **P0-6 反制测试基准**（`agent/honeypot_detect_test.go`）：七款蜜罐指纹载荷 13 例全过（含误伤对照、scan 文件级、跨 worker、挂载级 `guardArtifactConsumption`、Call 级端到端 `guardedTool.Call`）——"用他们的指纹验他们的蜜罐"。
+  - 挂载链验证：`guardedTool.Call` 蜜罐指纹 → `res.IsError=true` + 文案含 `fp-pickle-exec`（SDK 阻断语义为 Result 而非 Go err）。
+
 ## [0.3.39] - 2026-12-02
 
 ### 新增

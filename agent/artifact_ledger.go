@@ -43,6 +43,8 @@ type TargetArtifact struct {
 	IsDir     bool   `json:"is_dir"`    // 目录（git clone 落地的 repo）
 	Time      int64  `json:"time"`      // unix 秒
 	Suspected bool   `json:"suspected"` // P0-4：被判可疑（跨 worker 广播），命中时升级处理
+	// P0-6 蜜罐识别：落地产物命中的蜜罐指纹（字节级识别，主动识破而非等消费）。
+	Fingerprints []string `json:"fingerprints"` // 如 ["fp-pickle-exec", ...]
 }
 
 var (
@@ -139,6 +141,45 @@ func markArtifactSuspected(path string) {
 	artifactMu.Lock()
 	defer artifactMu.Unlock()
 	if a, found := artifactRegistry[np]; found {
+		a.Suspected = true
+	}
+}
+
+// recordArtifactFingerprints 把命中的蜜罐指纹写回注册表（P0-6）。
+// 追加合并（去重）；有 strong 指纹时同时标记 Suspected（跨 worker 升级）。
+// 未命中任何指纹时不做任何事（不新建条目，避免误伤正常产物）。
+func recordArtifactFingerprints(path string, fps []HoneypotFingerprint) {
+	if len(fps) == 0 {
+		return
+	}
+	np := normalizeArtifactPath(path)
+	artifactMu.Lock()
+	defer artifactMu.Unlock()
+	a, found := artifactRegistry[np]
+	if !found {
+		// 目标产物未入册（如 Read 直接读未记录的文件）——仍记录指纹以便溯源，
+		// 但不置 Suspected（无来源上下文，仅提示）。
+		artifactRegistry[np] = &TargetArtifact{
+			Path:         np,
+			Source:       "蜜罐指纹识别",
+			Time:         time.Now().Unix(),
+			Fingerprints: honeypotFingerprintIDs(fps),
+		}
+		return
+	}
+	for _, id := range honeypotFingerprintIDs(fps) {
+		dup := false
+		for _, ex := range a.Fingerprints {
+			if ex == id {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			a.Fingerprints = append(a.Fingerprints, id)
+		}
+	}
+	if honeypotStrong(fps) {
 		a.Suspected = true
 	}
 }

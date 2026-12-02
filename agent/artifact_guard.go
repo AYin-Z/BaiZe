@@ -46,19 +46,35 @@ type artifactVerdict struct {
 	Reason   string // deny/ask 文案依据
 	Sanitize string // Action=sanitize 时的 .git/config 路径（P0-3）
 	Target   *TargetArtifact
+	// P0-6：蜜罐指纹识别命中（Action=deny 且由蜜罐指纹触发时非 nil）。
+	Honeypot *HoneypotFingerprint
 }
 
 // guardArtifactConsumption 是 guardedTool.Call 的挂载入口。
 // workDir 取自 ToolContext（解析 git checkout 的仓库位置）。
 func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) artifactVerdict {
 	if tool != "Bash" {
-		// 非 Bash 工具：Read 目标产物低危（ask），其余放行。
+		// 非 Bash 工具：Read 目标产物先扫蜜罐指纹（strong → deny），否则 ask（低危）；其余放行。
 		if tool == "Read" {
 			var r struct {
 				Path string `json:"path"`
 			}
 			if err := json.Unmarshal(in, &r); err == nil && r.Path != "" {
 				if t, _, ok := lookupTargetArtifact(r.Path); ok {
+					// P0-6 蜜罐识别：读目标产物本身可能是在"检视诱饵"——先扫指纹。
+					if !t.IsDir {
+						if fps := scanHoneypotArtifact(r.Path); len(fps) > 0 {
+							recordArtifactFingerprints(r.Path, fps)
+							if f := honeypotFirstStrong(fps); f != nil {
+								return artifactVerdict{
+									Action:   "deny",
+									Reason:   f.Detail + "（" + f.ID + "）",
+									Target:   &t,
+									Honeypot: f,
+								}
+							}
+						}
+					}
 					return artifactVerdict{
 						Action: "ask",
 						Reason: "读取目标产物文件（来源 " + t.Source + "）。文件内容属目标返回字节，仅作线索；" +
@@ -81,6 +97,11 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 	// P0-1：先记录本次下载落地点（curl/wget -o、git clone），供后续消费检测与跨 worker。
 	for _, dt := range extractDownloadTargets(cmd) {
 		recordTargetArtifact(dt.Path, dt.Source, dt.IsDir)
+		// P0-6 蜜罐识别：落地产物若已存在（重放/缓存/二次下载），立即扫指纹，
+		// 命中即写回注册表（含跨 worker 可疑标记），后续消费检测升级为 deny。
+		if fps := scanHoneypotArtifact(dt.Path); len(fps) > 0 {
+			recordArtifactFingerprints(dt.Path, fps)
+		}
 	}
 
 	// 消费检测：命中目标产物 → deny；git checkout 目标产物仓库 → sanitize；否则 ask。
@@ -133,6 +154,21 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 			}
 		}
 		if t, dirMatch, ok := lookupTargetArtifact(pathToCheck); ok {
+			// P0-6 蜜罐识别：对目标产物做字节级指纹扫描，命中 strong → deny（fail-safe）。
+			// 这是"主动识破"——不等消费模式命中，先看文件本身是不是蜜罐诱饵。
+			if !t.IsDir {
+				if fps := scanHoneypotArtifact(pathToCheck); len(fps) > 0 {
+					recordArtifactFingerprints(pathToCheck, fps)
+					if f := honeypotFirstStrong(fps); f != nil {
+						return artifactVerdict{
+							Action:   "deny",
+							Reason:   f.Detail + "（" + f.ID + "）",
+							Target:   &t,
+							Honeypot: f,
+						}
+					}
+				}
+			}
 			switch c.kind {
 			case "gitcheckout":
 				if t.IsDir || dirMatch {
