@@ -86,7 +86,7 @@ func RunSubagentTurn(ctx context.Context, cfg delegation.ChildConfig, emit deleg
 			}
 		}
 	}
-	base := append(domain, actool.DefaultTools()...)
+	base := append(domain, SandboxedDefaultTools()...)
 
 	subDir := filepath.Join(ChildWorkDir, "subagents", cfg.SubagentID)
 	_ = os.MkdirAll(subDir, 0o755)

@@ -2,6 +2,21 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.41] - 2026-12-02
+
+### 新增
+
+- **P1 架构级沙箱 · 方向 C · M2 沙箱化 Bash 执行通道（万总拍板选 A——自实现 SandboxBash 替换执行通道）**：把 Bash 执行从 norma SDK 内部搬到白泽自己手里，前台执行真正施加进程级隔离（Job Object / 进程组 + 资源限制 + BAIZE_TASK_ID + 超时即杀），后台保留 SDK 语义。这是差距清单 P4「执行环境关联」的完整落地：
+  - **`agent/sandbox_bash.go`**（新）：`NewSandboxBash()` 复刻 SDK `NewBash()` 的 schema/描述/提示/安全地板（catastrophicBash 四类硬 deny），但 `Run` 走沙箱前台：
+    - **前台同步**：自 spawn + 沙箱隔离（`newSandboxProc`，平台特定）+ `BAIZE_TASK_ID` 注入（复用 M0）+ **超时即杀**（fail-closed 收紧——不再"超时转后台继续跑"，转后台=脱离沙箱约束=逃逸窗口）；
+    - **显式后台**：委托 SDK `tc.Tasks`（保持 `TaskOutput`/`TaskStop`/`TaskList` 联动不破坏，后台任务本就 `setDetached`+`treeKill`+50MiB 输出上限隔离）；
+    - **`SandboxedDefaultTools(exclude...)`**（新）：`defaultToolsExcept(exclude+"Bash")` + `NewSandboxBash()`——统一替换入口，Name 保持 `"Bash"`（维持工具选择逻辑、收尾隐藏 `Settlement.DisabledTools["Bash"]`、intentdrift 一致性）。
+  - **`agent/sandbox_bash_windows.go`**（新，`//go:build windows`）：**Job Object 隔离**——`CREATE_SUSPENDED` 创建进程 → `AssignProcessToJobObject` → `ResumeThread` 主线程（进程进入 job 前不执行任何代码，**无逃逸窗口**，比 M2 预研的"运行态 spawn+Assign"严格）；`KILL_ON_JOB_CLOSE` + 进程内存 512MiB + 活动进程 32 + 单进程 CPU 10min；超时/失败 `TerminateJobObject` 杀整树（比 taskkill 可靠）。
+  - **`agent/sandbox_bash_unix.go`**（新，`//go:build !windows`）：进程组隔离（`Setpgid`）+ 树杀（`kill(-pid, SIGKILL)`）。landlock/rlimit 属 M1（需 Linux 真机验证，如实记录不夸大）。
+  - **装配替换**（六处，Bash→SandboxBash）：`worker.go` / `chat.go` / `delegate_child.go` / `mainagent.go` / `planner.go` / `webfetch.go`——所有 agent 的 Bash 前台执行都走沙箱，且均经 `guardPanic` 包上守护壳（P0 蜜罐识别 + M0 注入不受影响）。
+  - **测试**（`sandbox_bash_test.go` + `sandbox_bash_tree_test.go`）：12 例全过——schema/空命令/超时夹取/前台执行/exit code/超时即杀/后台委托/BAIZE_TASK_ID/权限地板/装配替换/挂载级/**孙进程逃逸专项**（主进程在 job 内 spawn 的孙进程在超时后被 job 终止，证明无逃逸窗口）。vet/build/agent/全包测试零回归。
+  - **P1 方案评审**：`docs/白泽-P1架构级沙箱方案评审-2026-12-02.md`（三路径利弊，推荐 C 进程级沙箱先行）。
+
 ## [0.3.40] - 2026-12-02
 
 ### 新增

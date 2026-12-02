@@ -117,10 +117,10 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	_ = os.MkdirAll(sessionWorkDir, 0o755)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, sessionWorkDir)
 
-	// Pure assistant: DefaultTools as the base; AugmentTools layers in the key's
-	// visible skills/MCP and lets the DB tools table filter/override. DefaultTools
-	// have no tools-table rows, so they always pass through.
-	base := actool.DefaultTools()
+	// Pure assistant: SandboxedDefaultTools as the base (Bash→SandboxBash，P1 M2
+	// 沙箱执行通道)；AugmentTools layers in the key's visible skills/MCP and lets
+	// the DB tools table filter/override. 内置工具无 tools-table 行，恒放行。
+	base := SandboxedDefaultTools()
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()

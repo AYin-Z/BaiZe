@@ -12,7 +12,7 @@ func newAgentSession(opts agentcore.Options) *agentcore.Session {
 	if opts.EnableWebFetch {
 		opts.EnableWebFetch = false
 		if opts.Tools == nil {
-			opts.Tools = actool.DefaultTools()
+			opts.Tools = SandboxedDefaultTools()
 		}
 		opts.Tools = append(opts.Tools, webfetch.New(actool.WebFetchConfig{
 			Proxy:       opts.WebFetchProxy,
