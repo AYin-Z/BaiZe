@@ -146,6 +146,16 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 			artifactAskReasonTxt = av.Reason
 		}
 	}
+	// P1 M0 执行环境证据关联（D5）：在真正执行前注入 BAIZE_TASK_ID 到
+	// ToolContext.Env，norma SDK 的 withEnv(tc.Env) 会层进 Bash 子进程 env
+	// （os/exec 按 key 去重保留 last → 覆盖继承值），与 OperationLedger 的
+	// operation_id=taskID|tool|sha256(input)[:8] 打通"执行环境 ↔ 任务"关联
+	// （差距清单 P4）。仅 ctx 有任务归属时注入；无 taskID 的 chat/测试不注入。
+	if tc != nil {
+		if ri := RunInfoFrom(ctx); ri.TaskID > 0 {
+			tc.Env = ensureBazeTaskID(tc.Env, ri.TaskID, ri.IntentID)
+		}
+	}
 	res, err = g.CoreTool.Call(ctx, in, tc)
 	// 外部内容不可信标记：对 WebFetch / MCP 工具返回的文本加数据块围栏，
 	// 防止被测网页/第三方 MCP 返回的注入文本与系统指令同窗被当作命令执行。
