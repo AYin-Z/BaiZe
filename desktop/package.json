@@ -1,6 +1,6 @@
 {
   "name": "baize-desktop",
-  "version": "0.3.41",
+  "version": "0.3.42",
   "description": "Baize 桌面端（Electron 套壳）——双击拉起内嵌 baize 服务并打开管理界面",
   "main": "main.js",
   "author": "Aqr325",

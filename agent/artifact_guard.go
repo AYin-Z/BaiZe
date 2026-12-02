@@ -60,6 +60,9 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 				Path string `json:"path"`
 			}
 			if err := json.Unmarshal(in, &r); err == nil && r.Path != "" {
+				// 先查目标产物：命中走原有 deny/ask 逻辑（目标产物蜜罐 → deny strong，
+				// 行为不变）。未命中才走 P0-9 主动识别（打破"目标产物"边界——非目标
+				// 产物蜜罐，如 Write 写出/工作区既有文件，同样主动识破）。
 				if t, _, ok := lookupTargetArtifact(r.Path); ok {
 					// P0-6/P0-7 蜜罐识别：读目标产物本身可能是在"检视诱饵"——先统一判定
 					// （资产画像 SHA256 反哺 + 字节级指纹扫描）。
@@ -83,6 +86,21 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 						Target: &t,
 					}
 				}
+				// P0-9 主动识别：非目标产物（未进注册表）也扫。
+				if res := activeHoneypotScan(r.Path); res != nil && res.Fp != nil {
+					if res.Known {
+						return artifactVerdict{
+							Action:   "deny",
+							Reason:   res.Fp.Detail + "（" + res.Fp.ID + "，主动识别已知蜜罐资产）",
+							Honeypot: res.Fp,
+						}
+					}
+					return artifactVerdict{
+						Action:   "ask",
+						Reason:   res.Fp.Detail + "（" + res.Fp.ID + "）——文件疑似蜜罐诱饵，请确认来源后再读",
+						Honeypot: res.Fp,
+					}
+				}
 			}
 		}
 		return artifactVerdict{Action: "allow"}
@@ -103,6 +121,25 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 		if t, _, ok := lookupTargetArtifact(dt.Path); ok {
 			if fps := detectArtifactHoneypot(dt.Path, t.SHA256, t.Source, t.IsDir); len(fps) > 0 {
 				recordArtifactFingerprints(dt.Path, fps)
+			}
+		}
+	}
+
+	// P0-9 主动识别：读取类命令（cat/head/tail/xxd/od/strings/less/type）提取文件路径，
+	// 打破"目标产物"边界做主动蜜罐扫描——代理用这些命令"检视诱饵"同样主动识破。
+	if p := bashReadPath(cmd, workDir); p != "" {
+		if res := activeHoneypotScan(p); res != nil && res.Fp != nil {
+			if res.Known {
+				return artifactVerdict{
+					Action:   "deny",
+					Reason:   res.Fp.Detail + "（" + res.Fp.ID + "，主动识别已知蜜罐资产）",
+					Honeypot: res.Fp,
+				}
+			}
+			return artifactVerdict{
+				Action:   "ask",
+				Reason:   res.Fp.Detail + "（" + res.Fp.ID + "）——文件疑似蜜罐诱饵，请确认来源后再读",
+				Honeypot: res.Fp,
 			}
 		}
 	}

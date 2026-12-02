@@ -2,6 +2,18 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.42] - 2026-12-02
+
+### 新增
+
+- **P0-9 蜜罐资产主动识别启发式（把画像库反哺成主动识破）**：P0-6/P0-7 的识别只在【目标产物】上跑（`guardArtifactConsumption` 先 `lookupTargetArtifact` 命中才进分支），攻击者把诱饵伪装成**非目标产物**（代理 `Write` 写出、工作区既有文件、`cat` 直读）就绕过。本轮打破"目标产物"边界，把画像库反哺成主动识别：
+  - **`agent/honeypot_active.go`**（新）：`activeHoneypotScan` 对**任意被读取的文件**做主动蜜罐识别——字节级指纹扫描（复用 P0-6）+ **指纹模式反哺**（`profileWithFingerprint` 用画像库已记录的指纹 ID 做**跨 SHA256** 匹配：诱饵重新生成字节微变但结构指纹不变，同指纹再次出现即识破，无需精确 SHA256 相等）；
+  - **分级**：画像库已确认（strong 或命中>=2）→ `Known`（可 `deny`）；首次字节命中 → `detected`（`ask`，人工确认）——不误伤正常文件读取；
+  - **路径级 TTL 缓存**（30s，防高频重复扫同文件）+ 单文件 4MiB 上限（复用）+ 有界缓存 4096 项；
+  - **打破目标产物边界**：`artifact_guard.go` 的 `Read` 分支先查目标产物（命中走原有 deny/ask 不变），**未命中才走主动识别**（补"非目标产物"缺口）；`Bash` 分支新增 `bashReadPath`（`cat`/`head`/`tail`/`xxd`/`od`/`strings`/`less`/`more`/`type` 提取文件路径）→ 读取命令也主动扫描；
+  - **测试**（`honeypot_active_test.go`）：8 例全过——非目标产物识破（detected）/指纹模式反哺（跨 SHA256 → Known，画像聚合 Hits>=2）/正常文件不误伤/Read 挂载级（detected→ask、Known→deny）/Bash(cat) 挂载级/缓存一致/bashReadPath 路径提取（跳过 `-l`/`-5` 选项、POSIX 绝对路径不 join）。vet/build/agent/全包测试零回归。
+  - **设计边界**（如实记录）：主动识别只扫文件（目录/过大/无权限返回 nil）；指纹 ID 判定复用 P0-6 固定指纹（不引入动态指纹库）；非目标产物首次命中是 `ask` 而非 `deny`（保护正常文件读取不被误伤）。
+
 ## [0.3.41] - 2026-12-02
 
 ### 新增
