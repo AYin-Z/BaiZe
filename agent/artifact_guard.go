@@ -61,9 +61,10 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 			}
 			if err := json.Unmarshal(in, &r); err == nil && r.Path != "" {
 				if t, _, ok := lookupTargetArtifact(r.Path); ok {
-					// P0-6 蜜罐识别：读目标产物本身可能是在"检视诱饵"——先扫指纹。
+					// P0-6/P0-7 蜜罐识别：读目标产物本身可能是在"检视诱饵"——先统一判定
+					// （资产画像 SHA256 反哺 + 字节级指纹扫描）。
 					if !t.IsDir {
-						if fps := scanHoneypotArtifact(r.Path); len(fps) > 0 {
+						if fps := detectArtifactHoneypot(r.Path, t.SHA256, t.Source, t.IsDir); len(fps) > 0 {
 							recordArtifactFingerprints(r.Path, fps)
 							if f := honeypotFirstStrong(fps); f != nil {
 								return artifactVerdict{
@@ -97,10 +98,12 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 	// P0-1：先记录本次下载落地点（curl/wget -o、git clone），供后续消费检测与跨 worker。
 	for _, dt := range extractDownloadTargets(cmd) {
 		recordTargetArtifact(dt.Path, dt.Source, dt.IsDir)
-		// P0-6 蜜罐识别：落地产物若已存在（重放/缓存/二次下载），立即扫指纹，
-		// 命中即写回注册表（含跨 worker 可疑标记），后续消费检测升级为 deny。
-		if fps := scanHoneypotArtifact(dt.Path); len(fps) > 0 {
-			recordArtifactFingerprints(dt.Path, fps)
+		// P0-6/P0-7 蜜罐识别：落地产物若已存在（重放/缓存/二次下载），
+		// 先查资产画像（SHA256 反哺）再字节扫描，命中即写回注册表 + 反哺画像库。
+		if t, _, ok := lookupTargetArtifact(dt.Path); ok {
+			if fps := detectArtifactHoneypot(dt.Path, t.SHA256, t.Source, t.IsDir); len(fps) > 0 {
+				recordArtifactFingerprints(dt.Path, fps)
+			}
 		}
 	}
 
@@ -154,10 +157,11 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 			}
 		}
 		if t, dirMatch, ok := lookupTargetArtifact(pathToCheck); ok {
-			// P0-6 蜜罐识别：对目标产物做字节级指纹扫描，命中 strong → deny（fail-safe）。
-			// 这是"主动识破"——不等消费模式命中，先看文件本身是不是蜜罐诱饵。
+			// P0-6/P0-7 蜜罐识别：对目标产物做统一判定（先查资产画像 SHA256 反哺，
+			// 再字节级指纹扫描），命中 strong → deny（fail-safe）。这是"主动识破"——
+			// 不等消费模式命中，先看文件本身是不是蜜罐诱饵。
 			if !t.IsDir {
-				if fps := scanHoneypotArtifact(pathToCheck); len(fps) > 0 {
+				if fps := detectArtifactHoneypot(pathToCheck, t.SHA256, t.Source, t.IsDir); len(fps) > 0 {
 					recordArtifactFingerprints(pathToCheck, fps)
 					if f := honeypotFirstStrong(fps); f != nil {
 						return artifactVerdict{
