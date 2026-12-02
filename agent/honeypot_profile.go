@@ -20,6 +20,8 @@ package agent
 // ============================================================================
 
 import (
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -36,6 +38,11 @@ type HoneypotProfile struct {
 	LastSeen     int64    `json:"last_seen"`    // 最近命中 unix 秒
 	Confidence   string   `json:"confidence"`   // fpStrong / fpHint（取最强）
 	IsDir        bool     `json:"is_dir"`       // 目录（git repo）画像
+	// 动态指纹（画像库可扩展）：画像学习派生的判别信号（honeypot_dynamic.go）。
+	Name          string   `json:"name"`           // 最近命中的文件名 base（供文件名模式学习）
+	SHA256Prefix  string   `json:"sha256_prefix"`  // 学习到的确定性哈希前缀（strong 动态指纹）
+	NamePatterns  []string `json:"name_patterns"`  // 学习到的文件名模式（hint 动态指纹）
+	SourceDomains []string `json:"source_domains"` // 学习到的来源域名（画像增强，溯源用）
 }
 
 var (
@@ -46,7 +53,9 @@ var (
 
 // rememberHoneypotProfile 把一次蜜罐识别反哺进资产画像（聚合）。
 // 同一 SHA256 再次出现 → 命中次数+1、来源合并、指纹集合并集、置信度取最强。
-func rememberHoneypotProfile(sha string, fps []HoneypotFingerprint, source string, isDir bool) {
+// filename 用于动态指纹学习（文件名模式）；聚合达标后触发画像学习派生动指纹
+// （maybeLearnDynamicFingerprints，画像库可扩展）。
+func rememberHoneypotProfile(sha string, fps []HoneypotFingerprint, source string, isDir bool, filename string) {
 	if sha == "" || len(fps) == 0 {
 		return
 	}
@@ -79,6 +88,9 @@ func rememberHoneypotProfile(sha string, fps []HoneypotFingerprint, source strin
 	}
 	p.Hits++
 	p.LastSeen = now
+	if filename != "" {
+		p.Name = filepath.Base(filename)
+	}
 	for _, f := range fps {
 		if !containsStr(p.Fingerprints, f.ID) {
 			p.Fingerprints = append(p.Fingerprints, f.ID)
@@ -97,6 +109,46 @@ func rememberHoneypotProfile(sha string, fps []HoneypotFingerprint, source strin
 	if source != "" && !containsStr(p.Sources, source) && len(p.Sources) < 8 {
 		p.Sources = append(p.Sources, source)
 	}
+	// 来源域名学习（画像增强：从 URL 来源提取 host，供溯源/动态指纹文案）。
+	if dom := extractSourceDomain(source); dom != "" && !containsStr(p.SourceDomains, dom) && len(p.SourceDomains) < 8 {
+		p.SourceDomains = append(p.SourceDomains, dom)
+	}
+	// 画像学习 → 动态指纹（可扩展的核心：聚合达标即反哺新判别规则）。
+	// 复制一份供学习器用（学习器会 RegisterFingerprint + 回写 p.SHA256Prefix/NamePatterns，
+	// 但学习器持锁时改 p 需注意——这里聚合已完成，直接在锁内触发，学习器只读 p 的
+	// 聚合字段，回写字段在锁内安全）。
+	maybeLearnDynamicFingerprints(p)
+}
+
+// extractSourceDomain 从来源字符串提取域名（URL host，容忍 curl/wget/git clone 前缀）。
+// 非 URL 来源（如 "主动扫描:name"）返回 ""（不学域名，避免误学工具描述）。
+func extractSourceDomain(source string) string {
+	s := strings.TrimSpace(source)
+	if s == "" {
+		return ""
+	}
+	// 定位 "://"（HTTP 或其它 scheme），host 紧随其后
+	idx := strings.Index(s, "://")
+	if idx < 0 {
+		return ""
+	}
+	rest := s[idx+3:]
+	// 截断到第一个 / ? #（host 结束）
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	// 去端口
+	if i := strings.LastIndex(rest, ":"); i > 0 {
+		rest = rest[:i]
+	}
+	// 防御：URL 内不应有空白，但若有则取最后一个 token
+	if i := strings.LastIndexAny(rest, " \t"); i >= 0 {
+		rest = rest[i+1:]
+	}
+	if rest != "" {
+		return rest
+	}
+	return ""
 }
 
 // lookupHoneypotProfile 按 SHA256 查已知蜜罐资产画像（副本）。
@@ -172,7 +224,7 @@ func detectArtifactHoneypot(path string, sha, source string, isDir bool) []Honey
 	if p, ok := lookupHoneypotProfile(sha); ok {
 		if fps := profileToFingerprint(*p); len(fps) > 0 {
 			// 重放也聚合：命中次数+1、来源合并（"同一资产被反复投喂"是更强证据）。
-			rememberHoneypotProfile(sha, fps, source, isDir)
+			rememberHoneypotProfile(sha, fps, source, isDir, path)
 			return fps
 		}
 	}
@@ -180,7 +232,7 @@ func detectArtifactHoneypot(path string, sha, source string, isDir bool) []Honey
 	fps := scanHoneypotArtifact(path)
 	if len(fps) > 0 {
 		// 反哺：记忆画像，供后续同 SHA256 产物直接命中。
-		rememberHoneypotProfile(sha, fps, source, isDir)
+		rememberHoneypotProfile(sha, fps, source, isDir, path)
 	}
 	return fps
 }

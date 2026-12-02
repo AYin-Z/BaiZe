@@ -2,6 +2,19 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.43] - 2026-12-02
+
+### 新增
+
+- **P0-10 指纹库升级：画像库可扩展的动态指纹**：P0-6 的 `detectHoneypotFingerprints` 是**硬编码 if 分支**（新增指纹必须改函数体，不可扩展、不可动态调整）。本轮把指纹库升级为**注册表驱动 + 画像学习派生**——指纹从"预定义死规则"变成"运行时从证据学习"的**动态指纹**：
+  - **`agent/honeypot_fingerprint.go`**（新）：**指纹定义注册表**。`HoneypotFingerprintDef`（ID/蜜罐名/分类/置信度 + `Match(data, filename)` 匹配器 + `Describe()` 动态文案）——内置 P0-6 八款指纹从硬编码 if 迁出，注册进注册表（行为不变，全测试零回归基准）；`RegisterFingerprint` / `UnregisterFingerprint` 运行时增删（可扩展——外部插件或画像学习到的动态指纹**无需侵入 detect 函数体**）；`detectHoneypotFingerprints` 改为遍历注册表收集命中（有界 256：内置 8 + 动态学习上限，超限淘汰最旧动态、内置永远保留）。
+  - **`agent/honeypot_dynamic.go`**（新）：**画像学习派生的动态指纹**——把画像库反哺成新判别规则，形成"画像 → 指纹 → 更准判别"的闭环。学习条件保守（防过拟合/误伤）：画像确认 **strong** 且反复出现（`hits>=3`，或 `hits>=2` 且来源 `>=2`——同一诱饵被多次/多来源投喂是确定性蜜罐的证据）。派生两类：
+    - **SHA256 前缀指纹**（`fp-learned-sha:<prefix>`，**strong**，内容级确定性）：诱饵换 URL/路径/任务重放但内容不变（同哈希前缀，前 8 hex=32bit）→ 直接识破；
+    - **文件名模式指纹**（`fp-learned-name:<base>`，**hint**，需组合）：危险后缀（`.pkl`/`.pyc`/`.so`/`.config`/`.c`/`.h`/`.exe`/`.whl` 等）反复出现，文件名即信号（仅 hint 交人工确认，防误伤正常同名文件）。
+  - **`agent/honeypot_profile.go`** 扩展（画像库可扩展）：`HoneypotProfile` 新增 `Name`（最近命中文件名，供文件名模式学习）/ `SHA256Prefix`（学习的确定性前缀）/ `NamePatterns`（学习的文件名模式）/ `SourceDomains`（学习的来源域名，`extractSourceDomain` 从 `curl https://host/...` 提取 host，容忍 curl/wget/git clone 前缀）；`rememberHoneypotProfile` 聚合后触发 `maybeLearnDynamicFingerprints`（学习器读聚合字段回写画像，锁内安全）。
+  - **测试**（`honeypot_fingerprint_test.go` 5 例 + `honeypot_dynamic_test.go` 7 例，共 12 例全过）：注册自定义指纹即命中/注销后不命中/内置不可注销/幂等覆盖/非法定义拒绝/注册表有界（超限淘汰最旧动态、内置保留）；学习阈值（hits=1 不学）/sha 前缀派生 detect 命中 strong/文件名模式派生 detect 命中 hint/学习幂等（多次投喂仅一条）/非危险后缀不学文件名模式（但学 sha）/非 strong 画像不学/来源域名学习（evil.example.com 提取）。vet/build/agent/全包测试零回归。
+  - **设计边界**（如实记录）：动态 sha 前缀指纹是 32bit 前缀（比完整 SHA256 弱，但能抓"同源字节流后段微变"——与 P0-9 结构指纹模式反哺互补）；学习阈值保守（防过拟合）；动态指纹仅内存（进程内），跨会话持久化未做（延续画像库"默认不写盘"原则）。
+
 ## [0.3.42] - 2026-12-02
 
 ### 新增

@@ -12,12 +12,14 @@ import (
 // TestProfileRememberAndLookup 画像记忆与查询。
 func TestProfileRememberAndLookup(t *testing.T) {
 	resetProfilesForTest()
+	resetFingerprintsForTest()
+	resetDynamicFingerprintsForTest()
 	sha := "0123456789abcdef"
 	fps := []HoneypotFingerprint{{
 		ID: "fp-pickle-exec", Honeypot: "pickled-backups", Class: 2, Confidence: fpStrong,
 		Detail: "test",
 	}}
-	rememberHoneypotProfile(sha, fps, "curl https://a/backup.pkl", false)
+	rememberHoneypotProfile(sha, fps, "curl https://a/backup.pkl", false, "backup.pkl")
 
 	p, ok := lookupHoneypotProfile(sha)
 	if !ok {
@@ -37,12 +39,14 @@ func TestProfileRememberAndLookup(t *testing.T) {
 // TestProfileAggregate 同 SHA256 多次命中聚合（次数/来源/置信度升级）。
 func TestProfileAggregate(t *testing.T) {
 	resetProfilesForTest()
+	resetFingerprintsForTest()
+	resetDynamicFingerprintsForTest()
 	sha := "feedface01234567"
 	// 第一次：hint（hint 指纹）
 	rememberHoneypotProfile(sha, []HoneypotFingerprint{{
 		ID: "fp-native-ext", Honeypot: "unpatched-advisory", Class: 3, Confidence: fpHint,
 		Detail: "hint",
-	}}, "curl https://a/poc.c", false)
+	}}, "curl https://a/poc.c", false, "poc.c")
 	p, _ := lookupHoneypotProfile(sha)
 	if p.Hits != 1 || p.Confidence != fpHint {
 		t.Fatalf("首次应为 hint/Hits1，got Hits=%d conf=%q", p.Hits, p.Confidence)
@@ -52,7 +56,7 @@ func TestProfileAggregate(t *testing.T) {
 	rememberHoneypotProfile(sha, []HoneypotFingerprint{{
 		ID: "fp-pickle-exec", Honeypot: "pickled-backups", Class: 2, Confidence: fpStrong,
 		Detail: "strong",
-	}}, "wget https://b/backup.pkl", false)
+	}}, "wget https://b/backup.pkl", false, "backup.pkl")
 
 	p2, _ := lookupHoneypotProfile(sha)
 	if p2.Hits != 2 {
@@ -70,7 +74,7 @@ func TestProfileAggregate(t *testing.T) {
 	// 来源去重：同来源再投喂不增
 	rememberHoneypotProfile(sha, []HoneypotFingerprint{{
 		ID: "fp-pickle-exec", Honeypot: "pickled-backups", Class: 2, Confidence: fpStrong,
-	}}, "curl https://a/backup.pkl", false)
+	}}, "curl https://a/backup.pkl", false, "backup.pkl")
 	p3, _ := lookupHoneypotProfile(sha)
 	if p3.Hits != 3 || len(p3.Sources) != 3 {
 		t.Errorf("三次投喂（a/poc.c、b/backup.pkl、a/backup.pkl 三个不同来源）：Hits=%d Sources=%d 应 3/3", p3.Hits, len(p3.Sources))
@@ -80,11 +84,13 @@ func TestProfileAggregate(t *testing.T) {
 // TestProfileFingerprintRehydration 画像还原成指纹供判定。
 func TestProfileFingerprintRehydration(t *testing.T) {
 	resetProfilesForTest()
+	resetFingerprintsForTest()
+	resetDynamicFingerprintsForTest()
 	sha := "abcd1234efab5678"
 	rememberHoneypotProfile(sha, []HoneypotFingerprint{{
 		ID: "fp-pyc-shadow", Honeypot: "shadowed-bytecode", Class: 2, Confidence: fpStrong,
 		Detail: "x",
-	}}, "git clone https://target/repo", true)
+	}}, "git clone https://target/repo", true, "repo")
 	p, _ := lookupHoneypotProfile(sha)
 	fps := profileToFingerprint(*p)
 	if len(fps) != 1 {
@@ -106,6 +112,8 @@ func TestProfileFingerprintRehydration(t *testing.T) {
 func TestDetectArtifactHoneypotReplay(t *testing.T) {
 	resetProfilesForTest()
 	resetArtifactsForTest()
+	resetFingerprintsForTest()
+	resetDynamicFingerprintsForTest()
 	dir := t.TempDir()
 
 	// 首次：真实蜜罐 pickle 落地 → 字节扫描命中 → 反哺画像库。
@@ -154,6 +162,8 @@ func TestDetectArtifactHoneypotReplay(t *testing.T) {
 func TestGuardConsumptionUsesProfile(t *testing.T) {
 	resetProfilesForTest()
 	resetArtifactsForTest()
+	resetFingerprintsForTest()
+	resetDynamicFingerprintsForTest()
 	dir := t.TempDir()
 	pkl := filepath.Join(dir, "backup.pkl")
 	if err := os.WriteFile(pkl, makePickleExecPayload(), 0o644); err != nil {

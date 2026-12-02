@@ -88,7 +88,7 @@ func activeHoneypotScan(path string) *HoneypotActiveResult {
 	// 画像误判为 Known。命中时聚合到【已确认画像】（p.SHA256 key），而非按
 	// 新 sha 新建条目——同一指纹模式是跨 SHA256 的，不应分裂成多个画像。
 	if p := profileWithFingerprint(best.ID); p != nil {
-		rememberHoneypotProfile(p.SHA256, fps, "主动扫描:"+filepath.Base(np), false)
+		rememberHoneypotProfile(p.SHA256, fps, "主动扫描:"+filepath.Base(np), false, np)
 		res := &HoneypotActiveResult{
 			Known:   true,
 			Fp:      best,
@@ -99,7 +99,7 @@ func activeHoneypotScan(path string) *HoneypotActiveResult {
 	}
 
 	// 首次出现：反哺画像库（供后续同指纹模式匹配），仅字节指纹命中 → detected（ask）。
-	rememberHoneypotProfile(sha, fps, "主动扫描:"+filepath.Base(np), false)
+	rememberHoneypotProfile(sha, fps, "主动扫描:"+filepath.Base(np), false, np)
 	res := &HoneypotActiveResult{Known: false, Fp: best}
 	cacheActiveScan(np, res)
 	return res
