@@ -36,6 +36,22 @@ type HoneypotFingerprintDef struct {
 	Match func(data []byte, filename string) bool
 	// Describe 生成命中时的 Detail 文案（可基于匹配到的内容动态生成，纯函数）。
 	Describe func() string
+	// Persist 是可选的跨会话持久化重建元数据（动态指纹 fp-learned-* 才有）。
+	// 内置指纹为 nil（init 时重新注册，无需持久化）；动态指纹的 Match 是闭包
+	// 不可序列化，但 sha 前缀 / 文件名两类是确定性可重建的——加载时按 Kind
+	// 重建闭包（见 honeypot_persist.go rebuildDynamicFingerprint）。
+	Persist *HoneypotFingerprintPersist
+}
+
+// HoneypotFingerprintPersist 是动态指纹的持久化重建元数据（不含闭包）。
+// Kind 决定重建方式：sha_prefix / name_pattern。加载时据此重建 Match 闭包。
+type HoneypotFingerprintPersist struct {
+	Kind      string `json:"kind"`                // "sha_prefix" | "name_pattern"
+	Prefix    string `json:"prefix,omitempty"`    // sha_prefix：确定性哈希前缀（hex）
+	Name      string `json:"name,omitempty"`      // name_pattern：文件名 base
+	Honeypots string `json:"honeypots,omitempty"` // 文案：聚合蜜罐名
+	Sources   int    `json:"sources,omitempty"`   // 文案：来源数
+	Hits      int    `json:"hits,omitempty"`      // 文案：累计命中
 }
 
 // 指纹注册表（内置 + 学习派生动指纹，统一有界）。

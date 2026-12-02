@@ -129,6 +129,14 @@ func run() int {
 	}
 	defer mgr.Close()
 
+	// 蜜罐画像/动态指纹跨会话持久化（P0-11）：加载上次会话识破的画像与学习到的
+	// 动态指纹，本次会话同一诱饵重放直接识破。best-effort（损坏/缺失不阻断启动）。
+	if err := agent.InitHoneypotPersistence(*dataDir); err != nil {
+		log.Printf("[honeypot] 持久化初始化失败（忽略）: %v", err)
+	} else {
+		log.Printf("[honeypot] 蜜罐画像/动态指纹持久化已启用（%s）", filepath.Join(*dataDir, "honeypot_state.json"))
+	}
+
 	// Surviving this long means a freshly swapped-in build actually works, so drop
 	// the upgrade marker and stop counting attempts. Until it fires, every boot
 	// increments the count and a build that keeps dying gets rolled back.

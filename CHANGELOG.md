@@ -2,6 +2,18 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.44] - 2026-12-02
+
+### 新增
+
+- **P0-11 蜜罐画像/动态指纹跨会话持久化**：P0-10 把指纹库升级为"画像库可扩展的动态指纹"，但动态指纹**仅内存（进程内）**——重启即忘，下次会话同一诱饵重放又得从头学习。本轮补全**跨会话持久化**，闭环补全：上次会话"学到的判别规则"本次会话直接生效——同一诱饵跨会话重放，**启动即识破，无需再喂三次**：
+  - **`agent/honeypot_persist.go`**（新）：状态存 `dataDir/honeypot_state.json`（`--data` 目录，与 SQLite stores 同锚点），**原子写**（临时文件 + rename），best-effort（失败不阻断识别）。`InitHoneypotPersistence(dir)` 启动加载（幂等，缺失/损坏文件不阻断）；`rememberHoneypotProfile` 聚合后（锁外）自动写盘。
+  - **画像库可序列化**：`HoneypotProfile` 全基础类型 JSON——整个注册表直接序列化（有界 `profileMax`，加载防恶意文件撑爆）。
+  - **动态指纹确定性重建**：动态指纹的 `Match` 是**闭包不可序列化**，但 `fp-learned-sha` / `fp-learned-name` 两类是**确定性可重建**的（sha 前缀比较 / 文件名比较）——给 `HoneypotFingerprintDef` 加 `Persist` 重建元数据（`HoneypotFingerprintPersist`：kind/prefix/name/文案字段），加载时按 kind 重建闭包再注册，**无需持久化闭包本身**。内置指纹 `Persist=nil`（init 时重新注册，不持久化）。
+  - **`cmd/baize/main.go`**：启动时 `agent.InitHoneypotPersistence(*dataDir)`（`server.New` 前，worker 跑起来前完成加载）。
+  - **测试**（`honeypot_persist_test.go` 5 例全过）：**端到端跨会话**（第一次会话 pickle 毒物投喂 3 次学习动态指纹+保存 → 清空全部内存状态 → 从磁盘加载 → `detectArtifactHoneypot` 同 SHA256 重放**直接识破**（画像层 strong）+ `detectHoneypotFingerprints` 动态 sha/name 指纹**重建命中**）；缺失文件返回 nil；损坏文件返回 error（调用方忽略，不 panic）；原子写无 `.tmp` 残留；`Init` 幂等（重复调用仅首次生效，不改写目录）。vet/build/agent/全包测试零回归。
+  - **设计边界**（如实记录）：持久化文件含**来源域名/文件名**等敏感画像——`data/` 目录属受控存储（与 SQLite 同权限域），无额外加密；写盘在聚合后同步 best-effort（蜜罐命中低频，IO 可忽略）；版本字段 `version` 留升级余地。
+
 ## [0.3.43] - 2026-12-02
 
 ### 新增

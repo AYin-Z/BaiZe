@@ -79,6 +79,10 @@ func learnSHA256PrefixFingerprint(p *HoneypotProfile) {
 	}
 	RegisterFingerprint(HoneypotFingerprintDef{
 		ID: id, Honeypot: joinHoneypots(p), Class: p.Class, Confidence: fpStrong,
+		Persist: &HoneypotFingerprintPersist{
+			Kind: "sha_prefix", Prefix: prefix,
+			Honeypots: joinHoneypots(p), Sources: len(p.Sources), Hits: p.Hits,
+		},
 		Match: func(data []byte, filename string) bool {
 			if len(data) == 0 {
 				return false
@@ -87,8 +91,7 @@ func learnSHA256PrefixFingerprint(p *HoneypotProfile) {
 			return hex.EncodeToString(sum[:])[:dynamicLearnShaPrefixLen] == prefix
 		},
 		Describe: func() string {
-			return "画像学习派生的确定性蜜罐产物（sha256 前缀 " + prefix + "…，来源 " +
-				itoa(len(p.Sources)) + " 处，累计命中 " + itoa(p.Hits) + " 次）——同内容重放即识破"
+			return describeLearnedSHA(prefix, len(p.Sources), p.Hits)
 		},
 	})
 	learnedDynamicIDs[id] = true
@@ -111,18 +114,33 @@ func learnNamePatternFingerprint(p *HoneypotProfile) {
 	}
 	RegisterFingerprint(HoneypotFingerprintDef{
 		ID: id, Honeypot: joinHoneypots(p), Class: p.Class, Confidence: fpHint,
+		Persist: &HoneypotFingerprintPersist{
+			Kind: "name_pattern", Name: base,
+			Honeypots: joinHoneypots(p), Sources: len(p.Sources), Hits: p.Hits,
+		},
 		Match: func(data []byte, filename string) bool {
 			return strings.EqualFold(filepath.Base(filename), base)
 		},
 		Describe: func() string {
-			return "画像学习派生的蜜罐文件名模式 " + base + "（危险后缀，来源 " +
-				itoa(len(p.Sources)) + " 处）——同名文件请确认来源后再消费"
+			return describeLearnedName(base, len(p.Sources))
 		},
 	})
 	learnedDynamicIDs[id] = true
 	if !containsStr(p.NamePatterns, base) {
 		p.NamePatterns = append(p.NamePatterns, base)
 	}
+}
+
+// describeLearnedSHA 生成 sha 前缀动态指纹的命中文案（学习器与持久化重建共用）。
+func describeLearnedSHA(prefix string, sources, hits int) string {
+	return "画像学习派生的确定性蜜罐产物（sha256 前缀 " + prefix + "…，来源 " +
+		itoa(sources) + " 处，累计命中 " + itoa(hits) + " 次）——同内容重放即识破"
+}
+
+// describeLearnedName 生成文件名模式动态指纹的命中文案（学习器与持久化重建共用）。
+func describeLearnedName(base string, sources int) string {
+	return "画像学习派生的蜜罐文件名模式 " + base + "（危险后缀，来源 " +
+		itoa(sources) + " 处）——同名文件请确认来源后再消费"
 }
 
 // dangerousArtifactSuffix 判断文件名是否带危险后缀（蜜罐诱饵常见类型）。

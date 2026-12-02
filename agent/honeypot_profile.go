@@ -54,14 +54,23 @@ var (
 // rememberHoneypotProfile 把一次蜜罐识别反哺进资产画像（聚合）。
 // 同一 SHA256 再次出现 → 命中次数+1、来源合并、指纹集合并集、置信度取最强。
 // filename 用于动态指纹学习（文件名模式）；聚合达标后触发画像学习派生动指纹
-// （maybeLearnDynamicFingerprints，画像库可扩展）。
+// （maybeLearnDynamicFingerprints，画像库可扩展）；聚合后（锁外）best-effort
+// 写盘（跨会话持久化，P0-11）。
 func rememberHoneypotProfile(sha string, fps []HoneypotFingerprint, source string, isDir bool, filename string) {
 	if sha == "" || len(fps) == 0 {
 		return
 	}
-	now := time.Now().Unix()
 	profileMu.Lock()
-	defer profileMu.Unlock()
+	rememberHoneypotProfileLocked(sha, fps, source, isDir, filename)
+	profileMu.Unlock()
+	// 锁外持久化（best-effort，失败不阻断识别）。
+	persistHoneypotState()
+}
+
+// rememberHoneypotProfileLocked 聚合画像（调用方持 profileMu）。
+// 聚合 + 画像学习派生动指纹（maybeLearn 在锁内拿 fingerprintMu，锁序 profileMu→fingerprintMu）。
+func rememberHoneypotProfileLocked(sha string, fps []HoneypotFingerprint, source string, isDir bool, filename string) {
+	now := time.Now().Unix()
 	if len(profileRegistry) >= profileMax {
 		// 淘汰最旧（LastSeen 最小）一条
 		var oldestKey string
@@ -114,9 +123,6 @@ func rememberHoneypotProfile(sha string, fps []HoneypotFingerprint, source strin
 		p.SourceDomains = append(p.SourceDomains, dom)
 	}
 	// 画像学习 → 动态指纹（可扩展的核心：聚合达标即反哺新判别规则）。
-	// 复制一份供学习器用（学习器会 RegisterFingerprint + 回写 p.SHA256Prefix/NamePatterns，
-	// 但学习器持锁时改 p 需注意——这里聚合已完成，直接在锁内触发，学习器只读 p 的
-	// 聚合字段，回写字段在锁内安全）。
 	maybeLearnDynamicFingerprints(p)
 }
 
