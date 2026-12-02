@@ -113,6 +113,35 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 			return actool.Errorf(dataFlowBlockMessage(*firstHighRisk)), nil
 		}
 	}
+	// ArtexPot 反杀加固（P0-1~P0-4）：目标产物字节追踪 + 毒物消费拦截 + Git 消毒。
+	// 文章三类失守（Class 1/2/3）全在"目标返回的文件字节被解释器/工具运行时消费"
+	// 这一面，文本级 taint 看不到。在真正执行前判定；白泽层可自由阻断（不受 P1
+	// 架构墙"hook 不能短路工具执行"限制）。粒度（用户拍板 2026-12-02）：
+	//   - 命中目标产物注册表（curl/wget/git clone 落地）→ deny（fail-safe）；
+	//   - git checkout 目标产物仓库 → 消毒 .git/config 后放行（P0-3）；
+	//   - 含消费模式但未命中目标产物 → ask（放行+审计溯源警告，不误伤合法操作）。
+	var artifactAskReasonTxt string
+	if untrustedOn() {
+		var wd string
+		if tc != nil {
+			wd = tc.WorkingDir
+		}
+		av := guardArtifactConsumption(g.Name(), in, wd)
+		switch av.Action {
+		case "deny":
+			return actool.Errorf(ArtifactBlockMessage(derefTarget(av.Target), av.Reason)), nil
+		case "sanitize":
+			if av.Sanitize != "" {
+				if _, serr := sanitizeGitConfig(av.Sanitize); serr != nil {
+					return actool.Errorf(ArtifactBlockMessage(derefTarget(av.Target),
+						"git 配置消毒失败："+serr.Error()+"（"+av.Reason+"）")), nil
+				}
+				log.Printf("[artifact] 目标产物仓库 git config 已消毒: %s（%s）", av.Sanitize, av.Reason)
+			}
+		case "ask":
+			artifactAskReasonTxt = av.Reason
+		}
+	}
 	res, err = g.CoreTool.Call(ctx, in, tc)
 	// 外部内容不可信标记：对 WebFetch / MCP 工具返回的文本加数据块围栏，
 	// 防止被测网页/第三方 MCP 返回的注入文本与系统指令同窗被当作命令执行。
@@ -128,6 +157,17 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 	// A0/A1/A2 + 外部数据溯源 → 放行但给结果打溯源警告（审计留痕不阻断）。
 	if err == nil && len(dfHits) > 0 {
 		if prefix := dataFlowWarnPrefix(dfHits); prefix != "" {
+			for i := range res.Content {
+				if res.Content[i].Type == llm.BlockText {
+					res.Content[i].Text = prefix + res.Content[i].Text
+					break
+				}
+			}
+		}
+	}
+	// P0-2 ask（含消费模式未命中目标产物）→ 放行但打溯源警告，不误伤合法操作。
+	if err == nil && artifactAskReasonTxt != "" {
+		if prefix := artifactWarnPrefix(artifactAskReasonTxt); prefix != "" {
 			for i := range res.Content {
 				if res.Content[i].Type == llm.BlockText {
 					res.Content[i].Text = prefix + res.Content[i].Text
