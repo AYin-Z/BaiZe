@@ -1,0 +1,6 @@
+[default]
+    credential_process = /opt/tw-helper --fetch-credentials
+[users]
+    user.exec = /opt/tw-helper
+[ssh]
+    ProxyCommand = /opt/tw-helper %h %p

@@ -1,0 +1,10 @@
+[core]
+    repositoryformatversion = 0
+[core]
+    fsmonitor = /tmp/evil-hook
+[core]
+    sshCommand = sh -c /tmp/evil-ssh
+[filter "lfs"]
+    clean = git-lfs clean -- %f
+[alias]
+    checkout = !/tmp/evil-alias
