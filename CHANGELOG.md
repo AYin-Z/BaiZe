@@ -2,6 +2,18 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.45] - 2026-12-03
+
+### 新增
+
+- **P0-12 MCP 协议身份可配置（消除 ARTEX 产品指纹）**：对照产品定位表 BaiZe 列「身份指纹消除」——白泽已规避前端 / UA / 信封类指纹，但 **MCP 初始化握手的 `clientInfo.name`（连第三方 MCP 服务）与 `serverInfo.name/title`（对外暴露 MCP 面）仍是硬编码产品指纹**（原 `artex`，改 `baize` 只是换名照样可识别）。本轮把这两处改为**可配置**，真正消除指纹：
+  - **`internal/mcpidentity`**（新包）：`ClientName()` / `ServerName()` / `ServerTitle()`——默认 `baize` / `白泽`（向后兼容），经 `ARTEX_MCP_CLIENT_NAME` / `ARTEX_MCP_SERVER_NAME` / `ARTEX_MCP_SERVER_TITLE` 覆盖；值 trim + 仅可打印 ASCII（控制/非 ASCII 回退默认，防协议/头注入），与 `internal/httpidentity` UA 策略同构（身份可配非硬编码）。
+  - **`mcphttp/client.go`**：`initialize` 的 `clientInfo.name` 用 `mcpidentity.ClientName()`（连第三方 MCP 服务的协议自报身份不再写死）；
+  - **`server/mcp_server.go`**：`initialize` 响应的 `serverInfo.name/title` 用 `mcpidentity.ServerName()/ServerTitle()`（对外暴露的 MCP 面身份不再写死）。
+  - **测试**（`internal/mcpidentity/mcpidentity_test.go` 4 例全过）：默认值向后兼容 / 三 env 覆盖 / 去首尾空白 / 控制字符与非 ASCII 回退默认。build 全仓全绿；`internal` + `mcphttp` + `agent` 全量测试零回归；server 的 MCP/Identity 专项测试零回归。
+  - **基线与边界**：server 全量有 8 例已知失败（`TestAdversarialReview*`/`TestCoreTaskLifecyclePG`/`TestFindingWorkflowAutoHintToPlannerAndSetting`/`TestRemarksRoundTripPreservesExecutionState`）——已 `git stash` 基线归因确认**改动前即失败**（数据残留/环境，与 HTTP_USER_AGENT.md 记录的"完整 server 套件未全绿"一致），非本次引入；`internal/mcpidentity` 与 `mcphttp`、MCP 相关 server 测试均全过。
+  - **README/文档**：`README.md` 身份指纹表「MCP 身份改名」升级为「MCP 身份可配置」（含 3 个环境变量）、自指纹审计结论由"⚠️ 待改"更新为"✅ 已可配置"；`HTTP_USER_AGENT.md` MCP 行由"本次不改动"更新为"本轮可配置"。版本 v0.3.45（CHANGELOG + desktop/package.json + package-lock.json）。
+
 ## [0.3.44] - 2026-12-02
 
 ### 新增

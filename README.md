@@ -545,13 +545,13 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 | **DENY 熔断（StopWorker）** | 对照反蜜罐§2.6.1：`intercept_rules.stop_worker` 开关（仅反制上线/恶意外发类 deny 规则开启）。命中 deny 且开启熔断时，guard 经 `WithWorkCancel` 取本意图取消回调，用 `AbortWorkStopWorker` 取消——**取消 Worker/沙箱并禁自动重试**（意图标 `stopped` 不自动重取，已写入事实/资产保留）。经上下文注入，并发意图独立、guard 不依赖 agent（无循环）；chat/测试无回调时 no-op 安全 | 🔒 工具边界 / 消耗型反制 |
 | **MCP 命名空间隔离** | 工具全名 `mcp__<server>__<tool>`（stdio/http 同方案）；装配时维护全名 owner，跨 server 碰撞记 `[mcp-shadow]` 告警并拒绝后者（防同名 server 工具静默遮蔽 / 串台） | 🔒 工具层 |
 | **MCP 安全事件可观测** | `[mcp-pin]` / `[mcp-shadow]` 事件结构化落 `mcp_security_events`（含 server/tool/哈希摘要/时间，保留 500 条）；`GET /api/security/mcp-events` 只读查询；Settings→MCP 页「安全事件」面板可视化 | 🔒 供应链 / 事后归因 |
-| **MCP 身份改名** | `clientInfo` / `serverInfo` `name:"artex"→"baize"`、`title:"白泽"`，消除 ARTEX 家族强指纹（MCP 握手检测） | 🔒 身份指纹 |
+| **MCP 身份可配置** | `clientInfo` / `serverInfo` `name` 默认 `baize`、`title:"白泽"`，经 `internal/mcpidentity` **可配**（`ARTEX_MCP_CLIENT_NAME` / `ARTEX_MCP_SERVER_NAME` / `ARTEX_MCP_SERVER_TITLE`），消除 ARTEX 家族强指纹（MCP 握手检测） | 🔒 身份指纹 |
 | **登录用户名可配置** | `auth.go` 读 `settings(auth_username)` 覆盖默认 ARTEX；保留时序侧信道防护一致性；新增 `GET /api/auth/config`，前端登录页 / 改密弹窗从配置读显示 | 🔒 身份指纹 |
 | **依赖钉版** | `api-recon` 的 `puppeteer-core ^23.11.1→25.18.1`（`--save-exact`），`ip-address`/`basic-ftp`/`extract-zip` 移出依赖树、`zod 3.23.8→4.6.7`；`npm audit` = **0 vulnerabilities** | 🔒 供应链 |
 | **双技能库** | `anthropic-cybersecurity`（818 子技能）+ `agentic-detections`（11 攻击框架检测，含 ARTEX 家族→可检测白泽自身） | ➕ 检测能力 |
 | **准入体检** | SkillSpector 非递归扫描 skills/，核对依赖漏洞与投毒；第三方无 LICENSE 库（cyber-monster）不入公开仓库 | 🔒 供应链准入 |
 
-> ⚠️ 自指纹审计结论：白泽已规避前端 / UA / 信封类指纹，仍保留服务端核心指纹（登录名、MCP clientInfo、工具函数名）——本分支将 **MCP 身份与登录名改为可配置** 后，剩余可观察指纹进一步收敛。
+> ✅ 自指纹审计结论：白泽已规避前端 / UA / 信封类指纹；服务端核心指纹（登录名、MCP clientInfo / serverInfo）本轮已改为**可配置**（`internal/mcpidentity` + `settings(auth_username)`）——剩余可观察指纹进一步收敛（工具函数名属服务端内部符号，不对外暴露）。
 
 ### 🛠 工程增强
 

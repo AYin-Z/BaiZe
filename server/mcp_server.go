@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/baize/internal/mcpidentity"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -205,8 +206,10 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		writeMCPResult(w, req.ID, map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "baize", "title": "白泽", "version": BuildVersion},
-			"instructions":    mcpInstructions,
+			"serverInfo": map[string]any{
+				"name": mcpidentity.ServerName(), "title": mcpidentity.ServerTitle(), "version": BuildVersion,
+			},
+			"instructions": mcpInstructions,
 		})
 	case "ping":
 		writeMCPResult(w, req.ID, map[string]any{})
