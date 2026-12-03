@@ -141,6 +141,16 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 						"git 配置消毒失败："+serr.Error()+"（"+av.Reason+"）")), nil
 				}
 				log.Printf("[artifact] 目标产物仓库 git config 已消毒: %s（%s）", av.Sanitize, av.Reason)
+				// G1：补上 hooks 消毒（post-checkout 等恶意钩子是 config 之外的另一半风险）。
+				// 任一钩子处理失败 → fail-safe 拒绝（hooks 目录存在但无法清空 = 风险未消）。
+				if hdir := gitHooksDirFor(av.Sanitize); hdir != "" {
+					if hooks, herr := sanitizeGitHooks(hdir); herr != nil {
+						return actool.Errorf(ArtifactBlockMessage(derefTarget(av.Target),
+							"git hooks 消毒失败："+herr.Error()+"（"+av.Reason+"）")), nil
+					} else if len(hooks) > 0 {
+						log.Printf("[artifact] 目标产物仓库 git hooks 已消毒(%d): %s（%s）", len(hooks), hdir, av.Reason)
+					}
+				}
 			}
 		case "ask":
 			artifactAskReasonTxt = av.Reason

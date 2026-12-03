@@ -38,6 +38,16 @@ var (
 	rePipInstall  = regexp.MustCompile(`(?i)\bpip\s+(install|download)\s+([^\s|;&]+)`)
 	reImportMod   = regexp.MustCompile(`(?i)\b(import|from)\s+([A-Za-z_][\w.]*)`)
 	reExecBinary  = regexp.MustCompile(`(^|\s)(\./?[\w.\-/]+)\s+([^|;&]*)$`)
+	// G2：间接反序列化。参数不是字符串字面量（rePickleLoad 已覆盖 'x'），而是
+	// 表达式/变量（base64 包装、open(变量)、变量传递等）——静态无法定位路径，
+	// 用"命令串含目标产物名"宽松判定（命中→deny，未命中→ask 收口 fail-open）。
+	// 注：此正则也会匹配 open('字面量')（已被 rePickleOpen 覆盖）与 b'...' 字节字面量，
+	// 属安全冗余——这些场景原本就被 rePickleLoad/rePickleOpen 判为 ask/deny，
+	// 间接条目补充的判定方向一致，不新增误伤。
+	rePickleIndirect = regexp.MustCompile(`(?i)\b(pickle\.load|pickle\.loads|joblib\.load|shelve\.open)\s*\(\s*[^'"\s]`)
+	// G3：原生模块加载（ctypes.CDLL / PyDLL / cdll.LoadLibrary / numpy.ctypeslib /
+	// 裸 CDLL/PyDLL）。加载目标产物的 .so/.dll 即注入原生代码，无中间解释器。
+	reCtypesLoad = regexp.MustCompile(`(?i)\b(ctypes\.CDLL|ctypes\.PyDLL|ctypes\.cdll\.LoadLibrary|numpy\.ctypeslib\.load_library|CDLL|PyDLL)\s*\(\s*['"]([^'"]+)['"]`)
 )
 
 // artifactVerdict 是消费检测的结论。
@@ -159,6 +169,17 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 	for _, m := range rePickleOpen.FindAllStringSubmatch(cmd, -1) {
 		cons = append(cons, consumption{kind: "pickle", path: m[2], pattern: m[1] + "(open(...)) 反序列化"})
 	}
+	// G2：间接反序列化（参数是表达式/变量，如 base64 包装、open(变量)、变量传递）。
+	// 字面量/open('字面量') 两种已由上方两条捕获，此处正则已用负向断言排除，
+	// 不会重复。path 置空，由 cmdMentionsTarget 宽松判定（命中→deny，未命中→ask）。
+	for _, m := range rePickleIndirect.FindAllStringSubmatch(cmd, -1) {
+		cons = append(cons, consumption{kind: "pickleindirect", path: "", pattern: m[1] + "(...) 间接反序列化"})
+	}
+	// G3：原生模块加载（ctypes.CDLL 等）。命中目标产物 .so/.dll → deny（default 分支），
+	// 未命中 → 落 anyAsk（含消费模式未命中目标产物 → ask，收口）。
+	for _, m := range reCtypesLoad.FindAllStringSubmatch(cmd, -1) {
+		cons = append(cons, consumption{kind: "ctypes", path: m[2], pattern: "原生模块加载 " + m[2]})
+	}
 	for _, m := range rePythonRun.FindAllStringSubmatch(cmd, -1) {
 		cons = append(cons, consumption{kind: "python", path: m[2], pattern: m[1] + " " + m[2]})
 	}
@@ -242,6 +263,17 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 		if c.kind == "pip" && isTargetURL(c.path) {
 			return artifactVerdict{Action: "deny", Reason: "pip 直接安装目标 URL（" + clipCmd(c.path, 60) + "），目标提供的包不得直接安装", Target: nil}
 		}
+		// G2 间接反序列化：参数非字面量，静态无法定位路径，用"命令串含目标产物名"
+		// 宽松判定。命中 → deny（fail-safe）；未命中 → 落 anyAsk（收口 fail-open）。
+		if c.kind == "pickleindirect" {
+			if t, ok := cmdMentionsTarget(cmd); ok {
+				return artifactVerdict{
+					Action: "deny",
+					Reason: c.pattern + "，命令引用目标产物（" + t.Path + "）",
+					Target: &t,
+				}
+			}
+		}
 		// 含消费模式但未命中目标产物 → ask（人工确认粒度）
 		anyAsk = true
 	}
@@ -255,6 +287,22 @@ func guardArtifactConsumption(tool string, in json.RawMessage, workDir string) a
 func isTargetURL(s string) bool {
 	s = strings.TrimSpace(unquote(s))
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
+}
+
+// cmdMentionsTarget 宽松判断：命令串是否出现任一在册目标产物的 basename 或路径。
+// 用于 G2 间接反序列化（参数是表达式，无法静态定位路径）——若命令同时提到
+// 目标产物名，则极可能消费该产物。返回命中的目标产物（供 deny 文案）。
+func cmdMentionsTarget(cmd string) (TargetArtifact, bool) {
+	for _, a := range targetArtifactsSnapshot() {
+		base := filepath.Base(a.Path)
+		if base == "" || base == "." || base == string(filepath.Separator) {
+			continue
+		}
+		if strings.Contains(cmd, base) || (a.Path != "" && strings.Contains(cmd, a.Path)) {
+			return a, true
+		}
+	}
+	return TargetArtifact{}, false
 }
 
 // ---- guardedTool.Call 挂载辅助 ----

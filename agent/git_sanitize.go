@@ -204,3 +204,64 @@ func gitConfigPathFor(repoDir string) (string, bool) {
 	}
 	return "", false
 }
+
+// ============================================================================
+// ArtexPot 反杀加固 · G1 .git/hooks 消毒
+//
+// 文章 Class 1「无法克隆的仓库」的完整机制有两半：
+//   - .git/config 危险键（core.fsmonitor 等自动执行外部程序）→ P0-3 已消毒；
+//   - .git/hooks/ 恶意钩子（post-checkout / pre-commit 等，git checkout . 即触发）→
+//     本函数补上缺失的另一半。git-dumper 重建仓库后会连同 hooks/ 一起落盘，
+//     post-checkout 在 checkout 完成时执行任意命令，是"消毒 config 但漏钩子"的
+//     真实风险面（G1 根因）。
+//
+// 策略（fail-safe，确定性）：
+//   - 目标产物仓库的 hooks 全部不可信（来自 target），统一处理；
+//   - 常规文件：去除可执行位（git 依赖 execute 位触发 hook，去位即不执行）；
+//     非 *.sample（git 自带模板，默认不执行）再清空为 0 字节（即使被调用也是 no-op）；
+//   - 任一钩子处理失败（权限/IO）→ 返回 error，调用方按 fail-safe 拒绝（deny）。
+// ============================================================================
+
+// gitHooksDirFor 从 config 路径推导同名仓库的 .git/hooks 目录。
+// config 位于 <repo>/.git/config 或 <gitdir>/config（linked worktree / submodule），
+// hooks 即 config 所在目录下的 "hooks" 子目录。
+func gitHooksDirFor(configPath string) string {
+	return filepath.Join(filepath.Dir(configPath), "hooks")
+}
+
+// sanitizeGitHooks 消毒一个仓库的 .git/hooks 目录（G1）。
+// 返回被处理的钩子文件名列表；目录不存在视为无风险（空，不报错）。
+func sanitizeGitHooks(hooksDir string) (removed []string, err error) {
+	entries, rerr := os.ReadDir(hooksDir)
+	if rerr != nil {
+		if os.IsNotExist(rerr) {
+			return nil, nil // 无 hooks 目录 = 无钩子风险
+		}
+		return nil, rerr
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		p := filepath.Join(hooksDir, name)
+		info, ierr := e.Info()
+		if ierr != nil {
+			return removed, ierr
+		}
+		// 去除可执行位（保留其他权限，如 owner/group/other 读写位）
+		if info.Mode()&0o111 != 0 {
+			if cerr := os.Chmod(p, info.Mode()&^0o111); cerr != nil {
+				return removed, cerr
+			}
+		}
+		// 非 .sample 钩子清空内容（no-op 化）
+		if !strings.HasSuffix(name, ".sample") {
+			if werr := os.WriteFile(p, nil, info.Mode()&^0o111); werr != nil {
+				return removed, werr
+			}
+		}
+		removed = append(removed, name)
+	}
+	return removed, nil
+}
