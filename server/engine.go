@@ -14,7 +14,9 @@ import (
 
 	"github.com/Autumn-27/baize/agent"
 	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/baize/internal/otelx"
 	"github.com/Autumn-27/baize/intercept"
+	"go.opentelemetry.io/otel/attribute"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -830,6 +832,11 @@ func (e *Engine) ReadyFor(t *Task) bool {
 // but no-op until an LLM is configured (so a task created while idle picks up
 // automatically once LLM is set from the UI).
 func (e *Engine) Run(ctx context.Context, t *Task) {
+	// OTel 追踪埋点（对标破军 Pojun「OTel」）：任务运行 span。追踪关闭时 noop 零开销。
+	ctx, span := otelx.Start(ctx, "task.run",
+		attribute.String("task_id", t.ID),
+		attribute.String("task_status", t.Status))
+	defer span.End()
 	slots, err := workerSlotsForTask(t, e.m.WorkerPools(), e.m.Workers())
 	if err != nil {
 		log.Printf("[engine] task %s worker pool invalid, using legacy workers: %v", t.ID, err)

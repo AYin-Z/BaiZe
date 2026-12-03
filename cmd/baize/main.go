@@ -20,6 +20,7 @@ import (
 
 	"github.com/Autumn-27/baize/agent"
 	"github.com/Autumn-27/baize/config"
+	"github.com/Autumn-27/baize/internal/otelx"
 	"github.com/Autumn-27/baize/selfupdate"
 	"github.com/Autumn-27/baize/server"
 )
@@ -88,6 +89,12 @@ func run() int {
 	// hand the build version to the server package so GET /api/health can report it
 	// to the frontend top bar.
 	server.BuildVersion = version
+
+	// OpenTelemetry 追踪（对标破军 Pojun「OTel」）：BAZE_OTEL_ENABLED=1 才初始化，
+	// 否则 noop 零开销。cleanup 在程序退出前 Shutdown 导出器（刷净未发 span）。
+	if otelShutdown := otelx.Setup(); otelShutdown != nil {
+		defer otelShutdown()
+	}
 
 	printBanner(*addr)
 	warnIfExposed(*addr)
