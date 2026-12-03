@@ -2,6 +2,32 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.49] - 2026-12-03
+
+### 新增（角色路由，成本治理）
+
+- **`internal/llmrole` 角色路由包**（新）：把 LLM 流量按用途分成 `chat` / `task` / `agent` 三个角色，解析分层且 **fail-open**——未绑定的角色回退全局 active profile，即开启角色路由不会破坏既有部署。角色枚举固定三值，拼写错误的第四类路由在 `Lookup` 即被拒。
+- **`llm_role_bindings` 落库**：`db.SetRoleBinding` / `RoleBindings` 按角色读写绑定；外键约束拒绝指向不存在画像的绑定，`profile_id = 0` 视为解绑而非「画像 0」。
+- **贯穿三处 provider 解析**：`pin（会话显式选择）→ agent 绑定 → 角色绑定 → 全局 active`。聊天（`resolveChatAgent` / `conversations.go` 两处）、任务（`agentBindingProvider`）、子代理（`delegation_wire.go` 的 `ChildProviderFor`）三条路径统一走 `roleProfile`。
+- **配置 API**：`GET /api/llm/roles`（列出三角色及各自来源）/ `PUT /api/llm/roles`（写入或解绑）。环境变量 `ARTEX_LLM_ROLE_{CHAT,TASK,AGENT}_PROFILE_ID` 支持无库部署直接生效。
+
+### 新增（Index / Summary / Raw 三层上下文）
+
+- **`internal/contextpack`**（新）：把上下文材料按 token 预算在三级保真度间自动降级——`Raw`（全文）→ `Summary`（保头保尾 + 显式省略标记）→ `Index`（条目大纲）。三级均由原文**确定性派生**，不额外调用模型；同源输入永远得到同一打包结果。
+- **逐源独立降级**：每个来源按剩余预算取自己能用得起的最高保真度，因此同一打包结果里可以同时存在「全文 + 索引」混合保真度；`Report.Layer` 给出整包保真度下限，超预算的来源进 `Dropped` 并附原因。
+- **委派接入**：`delegate_task` 派子代理时经 `packChildContext` 打包上下文（预算 `ARTEX_DELEGATION_CONTEXT_BUDGET`，默认 8192 token）。降级后的文本自带保真度标注（`## [标签 · index]（索引级上下文：仅条目大纲…）`），子代理明确知道自己拿到的是节选；未超预算则原样透传，不重写。
+- 即使连索引都装不下也不拒发（宁可溢出也不空手拒绝子代理），并把完整材料原样交给调用方，由上层决定。
+
+### 测试
+
+- `internal/contextpack/contextpack_test.go`（新）8 例：三级派生尺寸/标记、短材料不省略、预算宽松保 Raw、紧预算降级 Index、完全装不下报 `ErrBudget`、优先级排序、混合保真度、`Dropped` 归因、`Render` 标注、空报告、Options 默认与夹取。
+- `agent/delegation/context_pack_test.go`（新）4 例：短上下文原样透传、空上下文原样返回、超尺寸降级且自带标注、预算环境变量覆盖与非法值回退默认。
+- vet + 受影响包测试零回归。
+
+### 文档
+
+- README 能力对齐章节补「角色路由」「Index / Summary / Raw 三层上下文」两条；`.env.example` 补入角色路由三变量与 `ARTEX_DELEGATION_CONTEXT_BUDGET`。
+
 ## [0.3.48] - 2026-12-03
 
 ### 新增（OTel 全链路埋点，对标破军 Pojun「OTel」）

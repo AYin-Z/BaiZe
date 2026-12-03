@@ -7,6 +7,7 @@ import (
 	"github.com/Autumn-27/baize/agent"
 	"github.com/Autumn-27/baize/agent/delegation"
 	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/baize/internal/llmrole"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -54,6 +55,13 @@ func (s *Server) wireDelegation() {
 		})
 	}
 	agent.ChildProviderFor = func(cfg delegation.ChildConfig) (llm.Provider, error) {
+		// 子代理按「子代理」用途角色路由：委派是批量派生，单次成本被放大最快，
+		// 所以角色绑定优先于全局激活 profile。未配置角色绑定时行为完全不变。
+		if id := s.roleProfile(llmrole.RoleAgent, "", nil); id != nil {
+			if prov, c, ok := s.providerForProfile(*id); ok {
+				return s.poolForBinding(*id, prov, c), nil
+			}
+		}
 		prov, _, ok := s.globalProvider()
 		if !ok {
 			return nil, fmt.Errorf("no LLM provider configured; set one in the LLM settings (or ARTEX_LLM_*) to enable subagents")

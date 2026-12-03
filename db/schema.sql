@@ -2007,3 +2007,17 @@ CREATE TABLE IF NOT EXISTS vuln_intel_task_links (
     PRIMARY KEY (intel_id, task_id)
 );
 CREATE INDEX IF NOT EXISTS idx_vuln_intel_task_links_task ON vuln_intel_task_links(task_id);
+
+-- llm_role_bindings：角色路由（成本治理，对标破军 Pojun「角色路由」）。
+-- 把 LLM 流量按用途拆成三个角色槽位，每个槽位可单独绑定一个模型档位（profile）：
+--   chat   交互对话（人在等，优先强模型）
+--   task   后台任务（无人值守，可用便宜档）
+--   agent  子代理/委派（批量派生，单次成本被放大最快）
+-- 未绑定的角色解析为「未绑定」，调用方回落全局激活 profile —— 所以开启角色路由
+-- 永远不会破坏既有部署。profile 被删除时 SET NULL（绑定自然失效，回到回落链）。
+CREATE TABLE IF NOT EXISTS llm_role_bindings (
+    role        TEXT PRIMARY KEY
+                CHECK (role IN ('chat','task','agent')),
+    profile_id  BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

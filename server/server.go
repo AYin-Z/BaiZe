@@ -27,6 +27,7 @@ import (
 	"github.com/Autumn-27/baize/db"
 	"github.com/Autumn-27/baize/intercept"
 	"github.com/Autumn-27/baize/intercept/jev"
+	"github.com/Autumn-27/baize/internal/llmrole"
 	"github.com/Autumn-27/baize/internal/otelx"
 	"github.com/Autumn-27/baize/llmpool"
 	"github.com/Autumn-27/baize/llmrec"
@@ -100,6 +101,11 @@ type Server struct {
 	llmCfg    agent.Config // current LLM config (key not exposed)
 	llmOn     bool
 	llmProf   string // active LLM profile name (for llmrec tagging)
+	// roleResOnce/roleRes 缓存角色路由解析器（环境变量 → 数据库绑定链），见
+	// llm_roles.go。Resolver 不可变（env 每次 Resolve 重读、DB 每次现查），
+	// 因此缓存解析器本身不损失时效性。
+	roleResOnce sync.Once
+	roleRes     llmrole.Resolver
 
 	// chatBusy guards the per-task main-agent run: the chat handler launches the
 	// agent on the server's background ctx (not the request ctx) and returns
@@ -689,14 +695,15 @@ func (s *Server) effectiveProfileForAgent(agentKey string, pinID *int64) *int64 
 }
 
 // resolveChatAgent picks the ChatAgent for one conversation: the agent's own
-// binding or this conversation's chosen profile first, the global active config
-// only as a fallback. Both the send precheck and the background runner MUST use
-// this — resolving differently in the two paths is how a conversation that had
+// binding or this conversation's chosen profile first, then this role's
+// binding (交互对话 role), the global active config only as a fallback. Both
+// the send precheck and the background runner MUST use this — resolving
+// differently in the two paths is how a conversation that had
 // picked a valid profile still got rejected with "LLM 未配置" when no global
 // config was active.
 func (s *Server) resolveChatAgent(c *db.Conversation) *agent.ChatAgent {
 	ca := s.chatAgentRef()
-	if eff := s.effectiveProfileForAgent(c.AgentKey, c.LLMProfileID); eff != nil {
+	if eff := s.roleProfile(llmrole.RoleChat, c.AgentKey, c.LLMProfileID); eff != nil {
 		if pa := s.chatAgentForProfile(*eff); pa != nil {
 			ca = pa
 		}
@@ -1270,6 +1277,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/llm/profiles", s.pgSaveProfile)
 	mux.HandleFunc("DELETE /api/llm/profiles/{id}", s.pgDeleteProfile)
 	mux.HandleFunc("POST /api/llm/profiles/active", s.pgActivateProfile)
+	// 角色路由（成本治理）：按用途角色（chat/task/agent）绑定模型档位
+	mux.HandleFunc("GET /api/llm/roles", s.pgListRoleBindings)
+	mux.HandleFunc("PUT /api/llm/roles", s.pgSaveRoleBinding)
 	mux.HandleFunc("GET /api/llm/retry-policy", s.pgGetLLMRetryPolicy)
 	mux.HandleFunc("POST /api/llm/retry-policy", s.pgSaveLLMRetryPolicy)
 	mux.HandleFunc("GET /api/llm/pool", s.pgLLMPoolStatus)

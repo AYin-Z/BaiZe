@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/baize/agent"
 	"github.com/Autumn-27/baize/db"
 	"github.com/Autumn-27/baize/intercept"
+	"github.com/Autumn-27/baize/internal/llmrole"
 	"github.com/Autumn-27/baize/sidequestion"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -478,7 +479,9 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				profileID := s.effectiveProfileForAgent(agentKey, pinnedProfile)
+				// 自动标题/自动记忆是后台批处理（无人等），按 task 角色路由 —— 成本治理的
+				// 主要落点：这两个高频调用可以跑在比交互对话更省的模型档位上。
+				profileID := s.roleProfile(llmrole.RoleTask, agentKey, pinnedProfile)
 				var prov llm.Provider
 				providerOK := false
 				if profileID != nil {
@@ -722,7 +725,9 @@ func (s *Server) maybeAutoMemorize(c *db.Conversation, userText, assistantText s
 		}
 		ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 		defer cancel()
-		profileID := s.effectiveProfileForAgent(agentKey, pinnedProfile)
+		// 自动标题/自动记忆是后台批处理（无人等），按 task 角色路由 —— 成本治理的
+		// 主要落点：这两个高频调用可以跑在比交互对话更省的模型档位上。
+		profileID := s.roleProfile(llmrole.RoleTask, agentKey, pinnedProfile)
 		var prov llm.Provider
 		providerOK := false
 		if profileID != nil {

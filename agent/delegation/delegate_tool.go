@@ -4,13 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
+
+	"github.com/Autumn-27/baize/internal/contextpack"
 )
+
+// ContextBudgetEnv overrides the per-task context token budget in tokens.
+// Empty or invalid falls back to contextpack.DefaultBudgetTokens.
+const ContextBudgetEnv = "ARTEX_DELEGATION_CONTEXT_BUDGET"
 
 // DelegateTask is one task in a delegate_task call. It mirrors the
 // tasks.items schema hermes builds.
@@ -201,6 +209,10 @@ func runDelegate(ctx context.Context, o DelegateToolOptions, in json.RawMessage,
 	// Resolve every route up front (fail-closed): a single refused task fails the call.
 	// Before this point no child has been launched, so nothing needs cleanup.
 	resolved := make([]resolvedRoute, len(input.Tasks))
+	// contexts carries each task's inherited context after the token budget has
+	// been applied: a child never receives more than it can read, and a pack
+	// that lost fidelity says so inside the text it receives.
+	contexts := make([]string, len(input.Tasks))
 	for i := range input.Tasks {
 		t := &input.Tasks[i]
 		route, err := provider.RouteTask(TaskSpec{
@@ -222,6 +234,7 @@ func runDelegate(ctx context.Context, o DelegateToolOptions, in json.RawMessage,
 			}
 		}
 		resolved[i] = resolvedRoute{label: label, role: role, model: route.Model, prov: route.Provider}
+		contexts[i] = packChildContext(t)
 	}
 
 	// Launch + Wait in one bounded worker pool: maxConc workers => at most
@@ -255,7 +268,7 @@ func runDelegate(ctx context.Context, o DelegateToolOptions, in json.RawMessage,
 			r := resolved[i]
 			h, err := o.Service.Launch(childCtx, &LaunchRequest{
 				Goal:            t.Goal,
-				Context:         t.Context,
+				Context:         contexts[i],
 				Role:            r.role,
 				Model:           r.model,
 				Provider:        r.prov,
@@ -353,4 +366,53 @@ func waitTimeoutFor(cfg Config) time.Duration {
 		return time.Duration(cfg.ChildTimeout()) * time.Second
 	}
 	return 0 // no explicit deadline
+}
+
+// packChildContext bounds one task's inherited context to the configured token
+// budget. Rather than truncating blindly it degrades fidelity through the
+// three tiers (raw → summary → index), so a child that cannot be handed the
+// whole material still gets its head, its tail and an explicit note that the
+// middle is missing.
+//
+// A context that fits untouched is returned verbatim — the common path must
+// not be rewritten just because the machinery exists.
+func packChildContext(t *DelegateTask) string {
+	raw := t.Context
+	if strings.TrimSpace(raw) == "" {
+		return raw
+	}
+	report, err := contextpack.Plan([]contextpack.Source{
+		contextpack.Derive(labelID(t), raw),
+	}, contextpack.Options{BudgetTokens: contextBudgetTokens()})
+	if err != nil {
+		// The material does not fit even as an index. Return it anyway: a
+		// refused child is worse than an overflowing one, and the caller can
+		// still see what it was given.
+		return raw
+	}
+	if len(report.Dropped) == 0 && report.Layer == contextpack.LayerRaw {
+		return raw
+	}
+	return report.Render()
+}
+
+// contextBudgetTokens reads the per-task context budget from the environment,
+// falling back to the package default on anything unparsable.
+func contextBudgetTokens() int {
+	v := strings.TrimSpace(os.Getenv(ContextBudgetEnv))
+	if v == "" {
+		return contextpack.DefaultBudgetTokens
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return contextpack.DefaultBudgetTokens
+	}
+	return n
+}
+
+func labelID(t *DelegateTask) string {
+	if strings.TrimSpace(t.Label) != "" {
+		return t.Label
+	}
+	return fmt.Sprintf("task-%d", t.Index)
 }

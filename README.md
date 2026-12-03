@@ -564,6 +564,8 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 - **批量建任务**（Agent 协作）：`POST /api/tasks/batch`，复用单任务创建校验管线，部分成功语义（单个失败不阻断其余），上限 50。
 - **OpenTelemetry 追踪**（质量工程）：`BAZE_OTEL_ENABLED=1` 门控、默认 noop（零开销）；导出器——设置了 `OTEL_EXPORTER_OTLP_ENDPOINT` 走 OTLP/gRPC（如 `http://jaeger:4317`，insecure），未设置用 stdout 导出（本地调试）；`OTEL_SERVICE_NAME` 自定义服务名（默认 `baize`）；**全链路埋点**：`http.request`（请求→返回，经 `otelx.HTTPMiddleware` 挂 `Handler()` 最外层，记录 method/path/route/status）+ 内层 `task.run` / `llm.call` span，一条完整 trace。
 - **漏洞情报时间流**（情报运营）：`vuln_intel` 存储（NVD/KEV/GHSA/PoC 按 cve_id upsert，时间流 published DESC）+ 情报↔任务多对多关联。
+- **角色路由**（成本治理）：按用途把 LLM 画像分流到 `chat` / `task` / `agent` 三类角色，解析优先级 `pin → agent 绑定 → 角色绑定 → 全局 active`，`GET/PUT /api/llm/roles` 读写，`llm_role_bindings` 落库；未绑定的角色回退全局画像，所以开启角色路由不会破坏既有部署。环境变量 `ARTEX_LLM_ROLE_{CHAT,TASK,AGENT}_PROFILE_ID` 可在无库场景下直接生效。
+- **Index / Summary / Raw 三层上下文**（上下文）：`delegate_task` 派子代理时不再把父级材料原样塞过去，而是按 token 预算在三级保真度间自动降级——Raw（全文）→ Summary（保头保尾 + 显式省略标记）→ Index（条目大纲），三级均由原文确定性派生、不额外调用模型。降级后的上下文会自带保真度标注（如 `## [标签 · index]（索引级上下文：仅条目大纲…）`），子代理知道自己看到的是节选而非全文。预算由 `ARTEX_DELEGATION_CONTEXT_BUDGET` 控制（默认 8192 token）；未超预算时上下文原样透传，不重写。
 
 ---
 

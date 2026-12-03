@@ -14,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/baize/agent"
 	"github.com/Autumn-27/baize/db"
+	"github.com/Autumn-27/baize/internal/llmrole"
 	"github.com/Autumn-27/baize/llmrec"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -510,12 +511,14 @@ func (r *taskLLMRuntime) CompactionWindow() int {
 }
 
 // agentBindingProvider resolves the profile a role is explicitly bound to
-// (agents.llm_profile_id) — the highest-precedence level for task agents. ok=false
-// when the role has no binding or the bound profile no longer builds, so callers
-// fall through to the task chain. A bound profile stays exclusive unless
-// llm_pool_bind_fallback is on, which is what poolForBinding encodes.
+// (agents.llm_profile_id) — the highest-precedence level for task agents — and
+// falls through to the 后台任务 usage-role binding before giving up. ok=false
+// when the role has no binding, no role binding, or the bound profile no longer
+// builds, so callers fall through to the task chain. A bound profile stays
+// exclusive unless llm_pool_bind_fallback is on, which is what poolForBinding
+// encodes.
 func (s *Server) agentBindingProvider(agentKey string) (llm.Provider, agent.Config, bool) {
-	id := s.effectiveProfileForAgent(agentKey, nil)
+	id := s.roleProfile(llmrole.RoleTask, agentKey, nil)
 	if id == nil {
 		return nil, agent.Config{}, false
 	}
