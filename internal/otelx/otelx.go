@@ -6,7 +6,7 @@
 // 环境变量：
 //   - BAZE_OTEL_ENABLED=1        开启追踪（默认关，避免未配置时静默外发）
 //   - OTEL_EXPORTER_OTLP_ENDPOINT  OTLP/gRPC 导出端点（如 http://jaeger:4317）；
-//                                   未设置则用 stdout 导出器（本地调试）。
+//     未设置则用 stdout 导出器（本地调试）。
 //   - OTEL_SERVICE_NAME            服务名（默认 baize）。
 package otelx
 

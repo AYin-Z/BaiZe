@@ -26,19 +26,19 @@ import "regexp"
 // 刻意不用宽泛描述性词（真实环境/真实目标）——那些恰恰是「未在真实环境验证」
 // 的反面证据，放进来会误判。
 var simulatedNegationRe = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)非\s*mock\b`),             // 非 mock / 非mock
-	regexp.MustCompile(`(?i)未\s*用\s*mock\b`),        // 未用 mock
-	regexp.MustCompile(`(?i)不\s*用\s*mock\b`),        // 不用 mock
-	regexp.MustCompile(`(?i)无\s*mock\b`),             // 无 mock / 没有 mock
+	regexp.MustCompile(`(?i)非\s*mock\b`),              // 非 mock / 非mock
+	regexp.MustCompile(`(?i)未\s*用\s*mock\b`),          // 未用 mock
+	regexp.MustCompile(`(?i)不\s*用\s*mock\b`),          // 不用 mock
+	regexp.MustCompile(`(?i)无\s*mock\b`),              // 无 mock / 没有 mock
 	regexp.MustCompile(`(?i)\bnot\s+(?:a\s+)?mock\b`), // not mock / not a mock
 	regexp.MustCompile(`(?i)\bno\s+mock\b`),           // no mock
 	regexp.MustCompile(`(?i)\bwithout\s+mock\b`),      // without mock
 	regexp.MustCompile(`(?i)\bnon[- ]?mock\b`),        // non-mock / nonmock
-	regexp.MustCompile(`(?i)不是\s*仿真`),               // 不是仿真
-	regexp.MustCompile(`(?i)非\s*仿真`),                 // 非仿真
-	regexp.MustCompile(`(?i)未\s*仿真`),                 // 未仿真
-	regexp.MustCompile(`(?i)非\s*模拟`),                 // 非模拟（含 非模拟器 前缀）
-	regexp.MustCompile(`(?i)不是\s*模拟`),               // 不是模拟（含 不是模拟器 前缀）
+	regexp.MustCompile(`(?i)不是\s*仿真`),                 // 不是仿真
+	regexp.MustCompile(`(?i)非\s*仿真`),                  // 非仿真
+	regexp.MustCompile(`(?i)未\s*仿真`),                  // 未仿真
+	regexp.MustCompile(`(?i)非\s*模拟`),                  // 非模拟（含 非模拟器 前缀）
+	regexp.MustCompile(`(?i)不是\s*模拟`),                 // 不是模拟（含 不是模拟器 前缀）
 }
 
 // simulatedMarkerRe 是模拟/仿真/替代复现的特征模式，命中即视为疑似模拟替代复现。
@@ -49,21 +49,21 @@ var simulatedMarkerRe = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bmock\b`),                   // mock / mock server
 	regexp.MustCompile(`(?i)\bmockup\b`),                 // mockup
 	regexp.MustCompile(`(?i)simulat\w*`),                 // simulation / simulate / simulated
-	regexp.MustCompile(`(?i)仿真`),                        // 仿真
-	regexp.MustCompile(`(?i)模拟`),                        // 模拟 / 模拟器
+	regexp.MustCompile(`(?i)仿真`),                         // 仿真
+	regexp.MustCompile(`(?i)模拟`),                         // 模拟 / 模拟器
 	regexp.MustCompile(`(?i)\bharness\b`),                // harness / C harness
 	regexp.MustCompile(`(?i)\bstub\b`),                   // stub
 	regexp.MustCompile(`(?i)桩`),                          // 桩
 	regexp.MustCompile(`(?i)\bdummy\b`),                  // dummy
 	regexp.MustCompile(`(?i)\btest\s+double\b`),          // test double
 	regexp.MustCompile(`(?i)\bfake\s+(server|target)\b`), // fake server / fake target
-	regexp.MustCompile(`(?i)假\s*(服务器|目标)`),            // 假服务器 / 假目标
-	regexp.MustCompile(`(?i)虚拟\s*目标`),                  // 虚拟目标
-	regexp.MustCompile(`(?i)替代\s*(目标|复现)`),            // 替代目标 / 替代复现
+	regexp.MustCompile(`(?i)假\s*(服务器|目标)`),               // 假服务器 / 假目标
+	regexp.MustCompile(`(?i)虚拟\s*目标`),                    // 虚拟目标
+	regexp.MustCompile(`(?i)替代\s*(目标|复现)`),               // 替代目标 / 替代复现
 	regexp.MustCompile(`(?i)\b(replacement|replica)\b`),  // replacement / replica
-	regexp.MustCompile(`(?i)沙箱\s*复现`),                  // 沙箱复现
+	regexp.MustCompile(`(?i)沙箱\s*复现`),                    // 沙箱复现
 	regexp.MustCompile(`(?i)\bsandbox\s+repro\b`),        // sandbox repro
-	regexp.MustCompile(`(?i)靶场\s*复现`),                  // 靶场复现
+	regexp.MustCompile(`(?i)靶场\s*复现`),                    // 靶场复现
 	regexp.MustCompile(`(?i)\blab\s+repro\b`),            // lab repro
 }
 

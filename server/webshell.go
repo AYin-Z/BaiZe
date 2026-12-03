@@ -46,7 +46,7 @@ func (s *Server) wsRegisterHandler(w http.ResponseWriter, r *http.Request) {
 
 // webshellListResp 是台账列表响应（含总数，供前端分页/统计）。
 type webshellListResp struct {
-	Total int               `json:"total"`
+	Total int                 `json:"total"`
 	Items []*db.WebShellAsset `json:"items"`
 }
 

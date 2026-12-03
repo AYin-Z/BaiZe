@@ -9,7 +9,7 @@ import (
 
 // vulnIntelListResp 是情报列表响应（含总数）。
 type vulnIntelListResp struct {
-	Total int            `json:"total"`
+	Total int             `json:"total"`
 	Items []*db.VulnIntel `json:"items"`
 }
 

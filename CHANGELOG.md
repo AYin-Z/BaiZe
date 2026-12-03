@@ -2,6 +2,22 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.47] - 2026-12-03
+
+### 质量（全面检查·完善）
+
+- **格式**：`gofmt` 修复 8 个文件（`agent/honeypot_persist*`、`db/intercept`、`db/simulated_repro`、`internal/otelx`、`server/{engine,vuln_intel,webshell}`）——纯空白/对齐，无逻辑改动。
+- **文档/配置补齐**：README 的 OTel 条目扩写 `OTEL_SERVICE_NAME` / `OTEL_EXPORTER_OTLP_ENDPOINT` 说明；`.env.example` 补入 OTel 三变量（`BAZE_OTEL_ENABLED` / `OTEL_SERVICE_NAME` / `OTEL_EXPORTER_OTLP_ENDPOINT`）与 MCP 身份三变量（`ARTEX_MCP_CLIENT_NAME` / `ARTEX_MCP_SERVER_NAME` / `ARTEX_MCP_SERVER_TITLE`）。
+
+### 体检（v0.3.46 基线）
+
+- 编译 / `go vet` / 全包测试（27 包）零回归；`go mod verify` 通过。
+- SQL 拼接面检查：全部为参数占位符（`$%d`）或内部固定枚举（`timeOrder` 仅 ASC/DESC），无注入面。
+- 裸 `panic` 均为合理场景（embed 编译期保证 / `http.ErrAbortHandler` 中止）。
+- 无 `TODO`/`FIXME` 遗留；仓库未混入构建产物（`*.exe`/`*.log` 已 gitignore）。
+- 路由/挂载完整性：`POST /api/ws/register`、`POST /api/tasks/batch`、`/api/vuln-intel*`、`/api/webshells*` 均注册；`otelx.Setup()` / `agent.InitHoneypotPersistence` 均在 main 挂载。
+- 版本一致性：HEAD tag = desktop/package.json = v0.3.46（本轮升至 v0.3.47）。
+
 ## [0.3.46] - 2026-12-03
 
 ### 新增（对标破军 Pojun「破军有的我们也要有」）

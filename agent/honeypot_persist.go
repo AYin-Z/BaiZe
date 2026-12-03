@@ -50,17 +50,17 @@ type honeypotPersistFp struct {
 	Honeypot   string `json:"honeypot"`
 	Class      int    `json:"class"`
 	Confidence string `json:"confidence"`
-	Prefix     string `json:"prefix,omitempty"`     // sha_prefix 重建参数
-	Name       string `json:"name,omitempty"`       // name_pattern 重建参数
-	Honeypots  string `json:"honeypots,omitempty"`  // 文案：聚合蜜罐名
-	Sources    int    `json:"sources,omitempty"`    // 文案：来源数
-	Hits       int    `json:"hits,omitempty"`       // 文案：累计命中
+	Prefix     string `json:"prefix,omitempty"`    // sha_prefix 重建参数
+	Name       string `json:"name,omitempty"`      // name_pattern 重建参数
+	Honeypots  string `json:"honeypots,omitempty"` // 文案：聚合蜜罐名
+	Sources    int    `json:"sources,omitempty"`   // 文案：来源数
+	Hits       int    `json:"hits,omitempty"`      // 文案：累计命中
 }
 
 // 持久化开关与目录（受 mutex 保护；目录仅 Init 时写一次）。
 var (
-	honeypotPersistMu sync.RWMutex
-	honeypotPersistOn bool
+	honeypotPersistMu  sync.RWMutex
+	honeypotPersistOn  bool
 	honeypotPersistDir string
 )
 

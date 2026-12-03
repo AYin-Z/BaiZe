@@ -14,12 +14,12 @@ import (
 
 	"github.com/Autumn-27/baize/agent"
 	"github.com/Autumn-27/baize/db"
-	"github.com/Autumn-27/baize/internal/otelx"
 	"github.com/Autumn-27/baize/intercept"
-	"go.opentelemetry.io/otel/attribute"
+	"github.com/Autumn-27/baize/internal/otelx"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/jackc/pgx/v5/pgconn"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // isFKViolation reports whether err is a Postgres foreign-key violation (SQLSTATE

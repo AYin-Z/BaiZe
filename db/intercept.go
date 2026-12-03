@@ -11,19 +11,19 @@ import (
 
 // InterceptRule is one row of intercept_rules.
 type InterceptRule struct {
-	ID             int64     `json:"id"`
-	Name           string    `json:"name"`
-	Enabled        bool      `json:"enabled"`
-	Priority       int       `json:"priority"`
-	MatchTarget    string    `json:"match_target"`
-	MatchType      string    `json:"match_type"`
-	Pattern        string    `json:"pattern"`
-	Action         string    `json:"action"`
-	Message        string    `json:"message"`
-	TimeoutEnabled bool      `json:"timeout_enabled"`
-	TimeoutSeconds int       `json:"timeout_seconds"`
-	TimeoutAction  string    `json:"timeout_action"`
-	StopWorker     bool      `json:"stop_worker"`
+	ID             int64  `json:"id"`
+	Name           string `json:"name"`
+	Enabled        bool   `json:"enabled"`
+	Priority       int    `json:"priority"`
+	MatchTarget    string `json:"match_target"`
+	MatchType      string `json:"match_type"`
+	Pattern        string `json:"pattern"`
+	Action         string `json:"action"`
+	Message        string `json:"message"`
+	TimeoutEnabled bool   `json:"timeout_enabled"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+	TimeoutAction  string `json:"timeout_action"`
+	StopWorker     bool   `json:"stop_worker"`
 	// Mode is the enforcement mode (P2 LOG_ONLY 灰度): ""/"enforce" = 正常拒绝；
 	// "log_only" = 命中后评估但不拒绝（旁路观察，记录 would-be-deny 审计）。
 	Mode      string    `json:"mode"`

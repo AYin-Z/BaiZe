@@ -54,7 +54,7 @@ func TestPersistReplayAcrossSession(t *testing.T) {
 	if p.SHA256Prefix == "" {
 		t.Fatalf("三次投喂应学习到 sha 前缀动态指纹，got empty")
 	}
-	if _, ok := lookupFingerprintDef("fp-learned-sha:"+p.SHA256Prefix); !ok {
+	if _, ok := lookupFingerprintDef("fp-learned-sha:" + p.SHA256Prefix); !ok {
 		t.Fatalf("sha 前缀动态指纹未注册")
 	}
 	if _, ok := lookupFingerprintDef("fp-learned-name:payload.pkl"); !ok {
@@ -76,7 +76,7 @@ func TestPersistReplayAcrossSession(t *testing.T) {
 	if _, ok := lookupHoneypotProfile(sha); ok {
 		t.Fatalf("重置后画像不应存在")
 	}
-	if _, ok := lookupFingerprintDef("fp-learned-sha:"+p.SHA256Prefix); ok {
+	if _, ok := lookupFingerprintDef("fp-learned-sha:" + p.SHA256Prefix); ok {
 		t.Fatalf("重置后动态指纹不应存在")
 	}
 

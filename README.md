@@ -562,7 +562,7 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 
 - **WebShell 台账 + 回连接收器**（后渗透起步）：`webshell_assets` 台账 + `POST /api/ws/register` 回连心跳端点（`UpsertWebShellHeartbeat`，URL 唯一键，killed 不复活）。
 - **批量建任务**（Agent 协作）：`POST /api/tasks/batch`，复用单任务创建校验管线，部分成功语义（单个失败不阻断其余），上限 50。
-- **OpenTelemetry 追踪**（质量工程）：`BAZE_OTEL_ENABLED` 门控、默认 noop；OTLP/stdout 导出；`task.run` span。
+- **OpenTelemetry 追踪**（质量工程）：`BAZE_OTEL_ENABLED=1` 门控、默认 noop（零开销）；导出器——设置了 `OTEL_EXPORTER_OTLP_ENDPOINT` 走 OTLP/gRPC（如 `http://jaeger:4317`，insecure），未设置用 stdout 导出（本地调试）；`OTEL_SERVICE_NAME` 自定义服务名（默认 `baize`）；`Engine.Run` 的 `task.run` span。
 - **漏洞情报时间流**（情报运营）：`vuln_intel` 存储（NVD/KEV/GHSA/PoC 按 cve_id upsert，时间流 published DESC）+ 情报↔任务多对多关联。
 
 ---
