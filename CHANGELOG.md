@@ -2,7 +2,29 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [0.3.45] - 2026-12-03
+## [0.3.46] - 2026-12-03
+
+### 新增（对标破军 Pojun「破军有的我们也要有」）
+
+- **WebShell 台账 + 回连接收器**（后渗透起步）：`webshell_assets` 表 + `db/webshell.go` CRUD（`UpsertWebShellHeartbeat` 回连心跳 upsert）+ `server/webshell.go` 四路由（`POST /api/ws/register` 回连接收器、`GET /api/webshells`、`PATCH/DELETE /api/webshells/{id}`）。
+- **批量建任务**（Agent 协作）：`POST /api/tasks/batch`（复用 `createTaskFromRequest` 同一校验管线，部分成功语义，上限 50）。
+- **OpenTelemetry 追踪接入**（质量工程）：`internal/otelx`（`BAZE_OTEL_ENABLED` 门控、默认 noop、OTLP/stdout 导出）+ `cmd/baize/main.go` 启动挂载 + `Engine.Run` 的 `task.run` span。
+- **漏洞情报时间流**（情报运营）：`vuln_intel` + `vuln_intel_task_links` 表 + `db/vuln_intel.go` CRUD（按 cve_id upsert，时间流 published DESC）+ `server/vuln_intel.go` 四路由（列表/按 CVE 查/任务关联/任务情报）。
+
+### 测试
+
+- `db/webshell_test.go` 3 例 + `server/webshell_test.go` 2 例；`server/tasks_batch_test.go` 2 例；`internal/otelx/otelx_test.go` 3 例；`db/vuln_intel_test.go` 2 例 + `server/vuln_intel_test.go` 2 例——全部通过（本地 PG）。vet + 全仓构建零回归。
+
+### 边界（未做，后续）
+
+- 后渗透：完整 C2 / Payload Lab 未做（定位级工程，仅台账+回连骨架起步）。
+- Agent 协作：Plan Review（计划评审）未做（planner 循环内评审机制）。
+- 质量工程：OTel 全链路埋点（工具调用/LLM/子代理）未做（本轮仅 infra + task.run）。
+- 情报运营：NVD/KEV/GHSA/PoC feed 拉取/解析未做（需外网，skillguard 已放行相关域）。
+- 成本治理：角色路由未做（需在 provider 解析路径贯穿角色，深集成）。
+- 上下文：Index/Summary/Raw 三层上下文 + 价值看门狗未做（上下文打包重构）。
+
+
 
 ### 新增
 
