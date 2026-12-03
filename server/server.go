@@ -922,6 +922,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
 	mux.HandleFunc("POST /api/tasks/batch", s.createTasksBatch)
+	// 漏洞情报时间流（对标破军 Pojun「NVD/KEV/GHSA/PoC」）：列表/查询/任务关联。
+	mux.HandleFunc("GET /api/vuln-intel", s.vulnIntelHandler)
+	mux.HandleFunc("GET /api/vuln-intel/{cve}", s.vulnIntelByCVEHandler)
+	mux.HandleFunc("POST /api/vuln-intel/{id}/link", s.vulnIntelLinkHandler)
+	mux.HandleFunc("GET /api/tasks/{id}/vuln-intel", s.taskVulnIntelHandler)
 	// WebShell 台账（后渗透起步，对标破军 Pojun）：回连接收器 + 资产台账 CRUD。
 	mux.HandleFunc("POST /api/ws/register", s.wsRegisterHandler)
 	mux.HandleFunc("GET /api/webshells", s.webshellsHandler)

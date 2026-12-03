@@ -1974,3 +1974,36 @@ CREATE TABLE IF NOT EXISTS webshell_assets (
 CREATE INDEX IF NOT EXISTS idx_webshell_task ON webshell_assets(task_id);
 CREATE INDEX IF NOT EXISTS idx_webshell_status ON webshell_assets(status);
 CREATE INDEX IF NOT EXISTS idx_webshell_last_seen ON webshell_assets(last_seen DESC);
+
+-- vuln_intel：漏洞情报时间流（情报运营，对标破军 Pojun「NVD/KEV/GHSA/PoC 时间流」）。
+-- 一条情报一个 CVE（cve_id 唯一键），source 区分来源（nvd/kev/ghsa/poc）。
+-- 时间流 = published/modified 时间序列 + first_seen/last_seen 入库时间；任务关联见
+-- vuln_intel_task_links（多对多——同一 CVE 可关联多个任务）。
+CREATE TABLE IF NOT EXISTS vuln_intel (
+    id           BIGSERIAL PRIMARY KEY,
+    cve_id       TEXT NOT NULL UNIQUE,          -- 如 CVE-2024-1234
+    source       TEXT NOT NULL DEFAULT 'nvd'
+                 CHECK (source IN ('nvd','kev','ghsa','poc')),
+    title        TEXT NOT NULL DEFAULT '',
+    severity     TEXT NOT NULL DEFAULT '',      -- critical/high/medium/low/none
+    cvss         DOUBLE PRECISION NOT NULL DEFAULT 0,
+    description  TEXT NOT NULL DEFAULT '',
+    published    TIMESTAMPTZ,
+    modified     TIMESTAMPTZ,
+    first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_vuln_intel_source ON vuln_intel(source);
+CREATE INDEX IF NOT EXISTS idx_vuln_intel_severity ON vuln_intel(severity);
+CREATE INDEX IF NOT EXISTS idx_vuln_intel_published ON vuln_intel(published DESC);
+CREATE INDEX IF NOT EXISTS idx_vuln_intel_last_seen ON vuln_intel(last_seen DESC);
+
+-- vuln_intel_task_links：情报 ↔ 任务多对多关联（任务情报）。
+CREATE TABLE IF NOT EXISTS vuln_intel_task_links (
+    intel_id    BIGINT NOT NULL REFERENCES vuln_intel(id) ON DELETE CASCADE,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    linked_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (intel_id, task_id)
+);
+CREATE INDEX IF NOT EXISTS idx_vuln_intel_task_links_task ON vuln_intel_task_links(task_id);
