@@ -11,7 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/Autumn-27/baize/internal/otelx"
 	"github.com/Autumn-27/norma/llm"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Member is one LLM profile in the chain, already built into a provider (wrapped
@@ -82,6 +84,17 @@ func (p *Pool) Head() *Member { return p.members[0] }
 func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	order := p.order(req)
 	return func(yield func(llm.StreamEvent, error) bool) {
+		// OTel 全链路埋点：LLM 调用 span（对标破军 Pojun「OTel」全链路）。
+		// 惰性迭代——闭包被 range 时才真正开始流，故闭包入口起 span 即正确；
+		// failover 跨成员覆盖全程；defer 保证任何退出路径（cancel/early exit/耗尽）都 End。
+		var llmModel, llmProv string
+		if len(order) > 0 {
+			llmModel, llmProv = order[0].Model, order[0].Name
+		}
+		ctx, span := otelx.Start(ctx, "llm.call",
+			attribute.String("llm.model", llmModel),
+			attribute.String("llm.provider", llmProv))
+		defer span.End()
 		var lastErr error
 		for i, m := range order {
 			emitted := false

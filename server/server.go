@@ -27,6 +27,7 @@ import (
 	"github.com/Autumn-27/baize/db"
 	"github.com/Autumn-27/baize/intercept"
 	"github.com/Autumn-27/baize/intercept/jev"
+	"github.com/Autumn-27/baize/internal/otelx"
 	"github.com/Autumn-27/baize/llmpool"
 	"github.com/Autumn-27/baize/llmrec"
 	"github.com/Autumn-27/baize/report"
@@ -1315,7 +1316,9 @@ func (s *Server) Handler() http.Handler {
 	top := http.NewServeMux()
 	top.HandleFunc(mcpEndpointPath, s.serveMCP)
 	top.Handle("/", s.requireBasicAuth(root))
-	return securityHeaders(top)
+	// OTel 全链路 HTTP 埋点：最外层包一层，从请求进入到响应返回贯穿（含 Basic
+	// Auth / JWT / CORS / recovery / handler 整条中间件链），作为 http.request span。
+	return otelx.HTTPMiddleware(securityHeaders(top))
 }
 
 // --- handlers ---

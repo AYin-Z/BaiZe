@@ -2,6 +2,20 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.3.48] - 2026-12-03
+
+### 新增（OTel 全链路埋点，对标破军 Pojun「OTel」）
+
+- **HTTP 全链路埋点**：`otelx.HTTPMiddleware` 顶层 `http.request` span——从请求进入到响应返回完整贯穿中间件链（Basic Auth / JWT / CORS / recovery / handler），记录 `http.request.method` / `url.path` / `http.route` / `http.response.status_code`。挂在 `Handler()` 最外层（`otelx.HTTPMiddleware(securityHeaders(top))`）。
+- **响应包装器透传**：`otelResponseWriter` 实现 `Flusher` / `Hijacker` / `ReaderFrom` / `Pusher` + `Unwrap`——server 里直接 `w.(http.Flusher)` / `w.(http.Hijacker)` 断言（不走 ResponseController）不受影响，SSE 流 / WebSocket 升级 / 大文件零拷贝不破坏。
+- **LLM 调用埋点**：`llmpool.Pool.Stream` 内 `llm.call` span（惰性迭代——闭包被 range 才真正起 span，记录 `llm.model` / `llm.provider`，failover 跨成员覆盖全程，defer 保证任何退出路径 End）。
+- 链路形态：`http.request`（请求→返回）→ 内层 `task.run`（已有）/ `llm.call`，一条完整 trace。
+
+### 测试
+
+- `internal/otelx/http_middleware_test.go`（新）4 例：关闭透传 / 状态码捕获 / 可选接口透传（Flusher/Hijacker/ReaderFrom/Pusher）/ 开启态 span 属性（method/path/route/status 从请求到返回）。otelx 共 7 例全过。
+- vet + 全包测试（27 包）零回归。
+
 ## [0.3.47] - 2026-12-03
 
 ### 质量（全面检查·完善）
