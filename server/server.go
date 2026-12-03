@@ -921,6 +921,11 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
+	// WebShell 台账（后渗透起步，对标破军 Pojun）：回连接收器 + 资产台账 CRUD。
+	mux.HandleFunc("POST /api/ws/register", s.wsRegisterHandler)
+	mux.HandleFunc("GET /api/webshells", s.webshellsHandler)
+	mux.HandleFunc("PATCH /api/webshells/{id}", s.webshellUpdateHandler)
+	mux.HandleFunc("DELETE /api/webshells/{id}", s.webshellDeleteHandler)
 	// Multi-agent delegation ledger: list / inspect / cancel subagents.
 	mux.HandleFunc("GET /api/delegations", s.listSubagents)
 	mux.HandleFunc("GET /api/delegations/{id}", s.getSubagent)

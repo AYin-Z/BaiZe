@@ -1952,3 +1952,25 @@ CREATE TABLE IF NOT EXISTS mcp_security_events (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_security_events_created ON mcp_security_events(created_at DESC);
+
+-- webshell_assets：WebShell 台账（后渗透起步，对标破军 Pojun 的「WebShell 台账」）。
+-- 资产级登记：探测/植入/回收的 WebShell 地址，回连接收器心跳刷新 last_seen/hits。
+-- 与 findings（漏洞级结论）独立：台账回答「哪些 WebShell 还活着、何时最后一次回连」。
+CREATE TABLE IF NOT EXISTS webshell_assets (
+    id           BIGSERIAL PRIMARY KEY,
+    task_id      BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    url          TEXT NOT NULL UNIQUE,                -- WebShell 完整地址（唯一键）
+    shell_type   TEXT NOT NULL DEFAULT '',            -- php/jsp/asp/aspx/py/jspx/...
+    path         TEXT NOT NULL DEFAULT '',            -- 落点路径（相对/绝对）
+    status       TEXT NOT NULL DEFAULT 'active'
+                 CHECK (status IN ('active','dormant','killed')),
+    hits         INTEGER NOT NULL DEFAULT 0,          -- 回连次数
+    first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_payload TEXT NOT NULL DEFAULT '',            -- 最近回连载荷摘要（截断存储）
+    notes        TEXT NOT NULL DEFAULT '',
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_webshell_task ON webshell_assets(task_id);
+CREATE INDEX IF NOT EXISTS idx_webshell_status ON webshell_assets(status);
+CREATE INDEX IF NOT EXISTS idx_webshell_last_seen ON webshell_assets(last_seen DESC);
