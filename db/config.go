@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
+
+	"github.com/Autumn-27/baize/internal/configscan"
 )
 
 // ---------- LLM profiles ----------
@@ -971,6 +974,20 @@ ON CONFLICT (server_id, tool_name) DO UPDATE SET description=EXCLUDED.descriptio
 }
 
 func (d *DB) SaveMCP(m *MCPServer) (int64, error) {
+	// 静态拆解 MCP 配置（不加载不执行）——对标 GGUF 藏毒文章的载体演化：
+	// skill 正文已有预检，MCP 配置是 agent 启动时必执行、却无人审查的隐式代码。
+	// Block 只针对无正当用途的隐蔽执行形态；疑点 Warn 由日志落审计。
+	// 放在 db.SaveMCP 这一唯一收口，覆盖 UI/平台工具/scope 同步全部保存路径。
+	v := configscan.ScanMCP(configscan.MCPConfig{
+		Command: m.Command, Args: m.Args, Env: m.Env,
+		URL: m.URL, Insecure: m.Insecure,
+	})
+	if v.Blocked() {
+		return 0, fmt.Errorf("MCP 配置静态预检未通过: %s", v.BlockReason())
+	}
+	if v.WarnReason() != "" {
+		log.Printf("[mcp-scan] server=%q 审计告警: %s", m.Name, v.WarnReason())
+	}
 	args, env := string(m.Args), string(m.Env)
 	if args == "" {
 		args = "[]"

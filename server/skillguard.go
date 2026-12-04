@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Autumn-27/baize/internal/configscan"
 	"github.com/Autumn-27/norma/skill"
 )
 
@@ -308,6 +309,15 @@ func PrecheckSkill(s skill.Skill) SkillPrecheck {
 		pc.BlockReason = setReason(pc.BlockReason, "SKILL.md 正文超限")
 		return pc
 	}
+	// 1b. 尾部藏毒静态拆解（对标 GGUF 文章「本体该结束处后面多出的那截」）：
+	// 不加载不执行，只看字节——NUL 嵌入 / 超长 base64 / JSON 尾部追加。
+	tv := configscan.ScanTrailing([]byte(s.Instructions), "SKILL.md")
+	if tv.BlockReason() != "" {
+		pc.BlockReason = setReason(pc.BlockReason, "SKILL.md 尾部藏毒: "+tv.BlockReason())
+	}
+	if tv.WarnReason() != "" {
+		addWarn("SKILL.md 尾部疑点: " + tv.WarnReason())
+	}
 	// 2. 正文执行指令形态
 	for _, re := range skillBodyExec {
 		if re.MatchString(s.Instructions) {
@@ -372,6 +382,14 @@ func PrecheckSkill(s skill.Skill) SkillPrecheck {
 			}
 			content := string(data)
 			base := filepath.Base(path)
+			// 脚本尾部藏毒拆解（同 SKILL.md，二进制 NUL / 超长 base64）
+			sv := configscan.ScanTrailing(data, base)
+			if sv.BlockReason() != "" {
+				pc.BlockReason = setReason(pc.BlockReason, "脚本尾部藏毒("+base+"): "+sv.BlockReason())
+			}
+			if sv.WarnReason() != "" {
+				addWarn("脚本尾部疑点(" + base + "): " + sv.WarnReason())
+			}
 			for _, re := range skillScriptMal {
 				if re.MatchString(content) {
 					pc.BlockReason = setReason(pc.BlockReason, "脚本命中恶意模式("+shortRule(re.String())+"): "+base)

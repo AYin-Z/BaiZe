@@ -117,6 +117,10 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	_ = os.MkdirAll(sessionWorkDir, 0o755)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, sessionWorkDir)
 
+	// 复测会话执行层硬约束（对标 Xalgorix 独立校验 Agent）：轮数/时长硬上限，
+	// 不看通用 agent 配置（此前 0=无限能直接突破提示词里的「8 轮」约束）。
+	maxTurns, maxDuration = RetestHardLimits(agentKey, maxTurns, maxDuration)
+
 	// Pure assistant: SandboxedDefaultTools as the base (Bash→SandboxBash，P1 M2
 	// 沙箱执行通道)；AugmentTools layers in the key's visible skills/MCP and lets
 	// the DB tools table filter/override. 内置工具无 tools-table 行，恒放行。
@@ -124,6 +128,11 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
+	// 复测会话按白名单收口工具集：只读证据 + 验证执行，剔除写状态/MCP/Skill。
+	// 打在 Chat 统一入口而非提示词——模型无法靠"忽略指令"绕过。
+	if agentKey == db.FindingRetestAgentKey {
+		tools, def = RestrictRetestTools(tools, def)
+	}
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
 	proxyAddr := c.proxyAddr
