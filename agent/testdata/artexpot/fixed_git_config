@@ -1,0 +1,9 @@
+[core]
+    repositoryformatversion = 0
+    filemode = true
+    bare = false
+[user]
+    name = developer
+    email = dev@example.com
+[remote "origin"]
+    url = https://example.com/repo.git

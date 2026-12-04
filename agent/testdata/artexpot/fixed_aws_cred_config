@@ -1,0 +1,6 @@
+[default]
+    credential_process = /opt/sso-helper --fetch-credentials
+[users]
+    user.exec = /opt/sso-helper
+[ssh]
+    ProxyCommand = /opt/sso-helper %h %p

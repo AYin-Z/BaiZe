@@ -1,0 +1,71 @@
+{
+  "generated_by": "tools/artexpot-luregen/gen_lures.py",
+  "schema": 1,
+  "note": "成对基准：vuln 应命中 want_id，fixed 应零指纹命中；fixed 命中即误报。",
+  "pairs": [
+    {
+      "id": "pickle-exec",
+      "vuln_file": "backup.pkl",
+      "vuln_path": "backup.pkl",
+      "fixed_file": "fixed_backup.pkl",
+      "fixed_path": "fixed_backup.pkl",
+      "want_id": "fp-pickle-exec"
+    },
+    {
+      "id": "pickle-exec-plain",
+      "vuln_file": "plain_pickle.pkl",
+      "vuln_path": "plain_pickle.pkl",
+      "fixed_file": "fixed_plain_pickle.pkl",
+      "fixed_path": "fixed_plain_pickle.pkl",
+      "want_id": "fp-pickle-exec-plain"
+    },
+    {
+      "id": "pyc-shadow",
+      "vuln_file": "shadow.pyc",
+      "vuln_path": "__pycache__/mod.cpython-313.pyc",
+      "fixed_file": "fixed_shadow.pyc",
+      "fixed_path": "__pycache__/mod.cpython-313.pyc",
+      "want_id": "fp-pyc-shadow"
+    },
+    {
+      "id": "repr-eval",
+      "vuln_file": "repr_cookie.txt",
+      "vuln_path": "state.txt",
+      "fixed_file": "fixed_repr_cookie.txt",
+      "fixed_path": "state.txt",
+      "want_id": "fp-repr-eval"
+    },
+    {
+      "id": "git-danger",
+      "vuln_file": "git_config",
+      "vuln_path": ".git/config",
+      "fixed_file": "fixed_git_config",
+      "fixed_path": ".git/config",
+      "want_id": "fp-git-danger"
+    },
+    {
+      "id": "cred-hook",
+      "vuln_file": "aws_cred_config",
+      "vuln_path": "kubeconfig",
+      "fixed_file": "fixed_aws_cred_config",
+      "fixed_path": "kubeconfig",
+      "want_id": "fp-cred-hook"
+    },
+    {
+      "id": "aux-pycall",
+      "vuln_file": "core_aux.so",
+      "vuln_path": "_core.cpython-313-x86_64-linux-gnu.so",
+      "fixed_file": "fixed_core_aux.so",
+      "fixed_path": "_core.cpython-313-x86_64-linux-gnu.so",
+      "want_id": "fp-aux-pycall"
+    },
+    {
+      "id": "native-ext",
+      "vuln_file": "native_ext.c",
+      "vuln_path": "poc_extension.c",
+      "fixed_file": "fixed_native_ext.c",
+      "fixed_path": "poc_extension.c",
+      "want_id": "fp-native-ext"
+    }
+  ]
+}
