@@ -167,7 +167,7 @@ func (s *Server) findingRetestTools() []actool.CoreTool {
 				}
 				return jsonResult(map[string]any{"retest": r, "current_constraints": constraints})
 			}),
-		wrTool("record_finding_retest_result", "为当前复测会话保存唯一结论；原漏洞证据与报告保持不变。会话成功结束且结论为 fixed 时，系统自动将漏洞状态改为已修复；其他结论保留原状态。必须提供本次实际检查的证据，无法确认时写明阻塞原因。",
+		wrTool("record_finding_retest_result", "为当前复测会话保存唯一结论；原漏洞证据与报告保持不变。会话成功结束且结论为 fixed 时，系统自动将漏洞状态改为已修复；其他结论保留原状态。必须提供本次实际检查的证据，无法确认时写明阻塞原因。注意：verdict 为 reproduced/fixed 时，系统强制校验本次会话已有成功的验证工具调用记录；仅凭文字描述不足以确认，会被自动降级为 inconclusive（原判记入 claimed_verdict）。",
 			objSchema(map[string]any{
 				"verdict":  map[string]any{"type": "string", "enum": []string{"reproduced", "fixed", "inconclusive"}},
 				"summary":  strParam("本次复测结论摘要"),
@@ -181,10 +181,18 @@ func (s *Server) findingRetestTools() []actool.CoreTool {
 				if err := json.Unmarshal(in, &a); err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
-				if err := s.m.pg.RecordFindingRetestResult(ctx, intercept.ConvIDFromContext(ctx), a.Verdict, a.Summary, a.Evidence); err != nil {
+				convID := intercept.ConvIDFromContext(ctx)
+				if err := s.m.pg.RecordFindingRetestResult(ctx, convID, a.Verdict, a.Summary, a.Evidence); err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
-				return jsonResult(map[string]any{"saved": true, "verdict": a.Verdict})
+				// 回告系统终判：模型自称 reproduced 却被降级时必须看得见，
+				// 否则它会在最终答复里继续声称"已确认复现"。
+				actual, claimed, err := s.m.pg.FindingRetestVerdictForConversation(ctx, convID)
+				if err != nil {
+					// 落库已成功；这里是反馈查询，失败不应回滚已保存的结论。
+					actual, claimed = a.Verdict, a.Verdict
+				}
+				return jsonResult(map[string]any{"saved": true, "verdict": actual, "claimed_verdict": claimed, "downgraded": actual != claimed})
 			}),
 	}
 }

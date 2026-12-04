@@ -1268,6 +1268,11 @@ CREATE TABLE IF NOT EXISTS finding_retests (
 CREATE INDEX IF NOT EXISTS idx_finding_retests_history ON finding_retests(finding_id, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_finding_retests_active ON finding_retests(finding_id)
     WHERE status IN ('pending','running');
+-- 复测证据门槛(对标 Xalgorix 双 Agent 自校验「代码优先于模型输出」):
+-- claimed_verdict 保留模型原判,verdict 是系统终判。声称 reproduced/fixed
+-- 却没有本次会话内宿主记录的成功验证工具调用时,verdict 强制降级 inconclusive,
+-- 原判仍留在 claimed_verdict 供审计 —— 模型自称不算数,代码说了算。
+ALTER TABLE finding_retests ADD COLUMN IF NOT EXISTS claimed_verdict TEXT NOT NULL DEFAULT '';
 
 -- 删除会话保留复测记录，同时解除尚未结束的复测占用。
 CREATE OR REPLACE FUNCTION stop_deleted_conversation_retest() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -27,6 +27,18 @@ func retestDB(t *testing.T) (*DB, int64) {
 	return d, fid
 }
 
+// seedRetestVerification 模拟宿主记录的一次成功验证工具调用。
+// P0 证据门槛只认宿主写入的 tool_result，模型自述的 evidence 不算数。
+func seedRetestVerification(t *testing.T, d *DB, convID int64) {
+	t.Helper()
+	_, err := d.Exec(`INSERT INTO conversation_activities
+(conversation_id,worker,kind,tool,tool_use_id,is_error,summary,detail,created_at)
+VALUES ($1,'retester','tool_result','Bash','verify-1',false,'验证请求','HTTP 200',now() + interval '1 second')`, convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRetestAtomicDeduplicationAndHistory(t *testing.T) {
 	d, fid := retestDB(t)
 	var wg sync.WaitGroup
@@ -91,6 +103,7 @@ func TestRetestAtomicDeduplicationAndHistory(t *testing.T) {
 	if err := d.RecordFindingRetestResult(ctx, 0, "fixed", "summary", "proof"); !errors.Is(err, ErrRetestNotRunning) {
 		t.Fatal("unscoped write accepted", err)
 	}
+	seedRetestVerification(t, d, *r.ConversationID)
 	for range 2 {
 		if err := d.RecordFindingRetestResult(ctx, *r.ConversationID, "fixed", "修复验证通过", "正常对照可用，原触发条件失效"); err != nil {
 			t.Fatal(err)
@@ -211,6 +224,9 @@ func TestRetestFixedTriageOnlyAfterSuccessfulCompletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.verdict != "" {
+				if tc.verdict == "fixed" || tc.verdict == "reproduced" {
+					seedRetestVerification(t, d, c.ID)
+				}
 				if err := d.RecordFindingRetestResult(t.Context(), c.ID, tc.verdict, "summary", "proof"); err != nil {
 					t.Fatal(err)
 				}
@@ -262,6 +278,9 @@ func TestRetestPromotesEvidenceGrade(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.verdict != "" {
+				if tc.verdict == "fixed" || tc.verdict == "reproduced" {
+					seedRetestVerification(t, d, c.ID)
+				}
 				if err := d.RecordFindingRetestResult(t.Context(), c.ID, tc.verdict, "summary", "proof"); err != nil {
 					t.Fatal(err)
 				}
@@ -275,6 +294,73 @@ func TestRetestPromotesEvidenceGrade(t *testing.T) {
 			}
 			if f.EvidenceGrade != tc.want {
 				t.Fatalf("grade=%s want=%s (finding=%+v)", f.EvidenceGrade, tc.want, f)
+			}
+		})
+	}
+}
+
+// TestRetestEvidenceGate 钉死 P0 证据门槛：模型自称 reproduced/fixed 不算数，
+// 只有宿主在本次会话启动后写入的成功验证工具调用才作数。
+// 对标 Xalgorix「代码优先于模型输出」——没有有效复现就强制降级待人工复核。
+func TestRetestEvidenceGate(t *testing.T) {
+	for _, tc := range []struct {
+		name, activity, verdict, want, wantClaim, wantGrade string
+	}{
+		{"无验证活动/reproduced 降级", "none", "reproduced", "inconclusive", "reproduced", EvidenceGradeSelfClaim},
+		{"无验证活动/fixed 降级", "none", "fixed", "inconclusive", "fixed", EvidenceGradeSelfClaim},
+		{"有验证活动/reproduced 保留", "ok", "reproduced", "reproduced", "reproduced", EvidenceGradeRemoteVerified},
+		{"有验证活动/fixed 保留", "ok", "fixed", "fixed", "fixed", EvidenceGradeRemoteVerified},
+		{"仅元工具/降级", "meta", "reproduced", "inconclusive", "reproduced", EvidenceGradeSelfClaim},
+		{"失败工具/降级", "failed", "reproduced", "inconclusive", "reproduced", EvidenceGradeSelfClaim},
+		{"历史工具记录/降级", "historical", "reproduced", "inconclusive", "reproduced", EvidenceGradeSelfClaim},
+		{"inconclusive 不受门槛影响", "none", "inconclusive", "inconclusive", "inconclusive", EvidenceGradeSelfClaim},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, fid := retestDB(t)
+			r, c, _, err := d.CreateFindingRetest(t.Context(), fid, "evidence gate")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.activity == "historical" {
+				_, _ = d.Exec(`INSERT INTO conversation_activities(conversation_id,worker,kind,tool,is_error,summary,created_at)
+VALUES ($1,'retester','tool_result','Bash',false,'启动前旧验证',now()-interval '1 hour')`, c.ID)
+			}
+			if _, err := d.StartFindingRetest(t.Context(), r.ID); err != nil {
+				t.Fatal(err)
+			}
+			switch tc.activity {
+			case "ok":
+				seedRetestVerification(t, d, c.ID)
+			case "meta":
+				_, _ = d.Exec(`INSERT INTO conversation_activities(conversation_id,worker,kind,tool,is_error,summary,created_at)
+VALUES ($1,'retester','tool_result','get_finding_retest_context',false,'读上下文',now()+interval '1 second')`, c.ID)
+			case "failed":
+				_, _ = d.Exec(`INSERT INTO conversation_activities(conversation_id,worker,kind,tool,is_error,summary,created_at)
+VALUES ($1,'retester','tool_result','Bash',true,'失败',now()+interval '1 second')`, c.ID)
+			}
+			if err := d.RecordFindingRetestResult(t.Context(), c.ID, tc.verdict, "summary", "proof"); err != nil {
+				t.Fatal(err)
+			}
+			full, err := d.FindingRetestForConversation(t.Context(), c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if full.Verdict != tc.want || full.ClaimedVerdict != tc.wantClaim {
+				t.Fatalf("verdict=%s claimed=%s want=%s/%s", full.Verdict, full.ClaimedVerdict, tc.want, tc.wantClaim)
+			}
+			if full.Verdict != full.ClaimedVerdict && !strings.Contains(full.Evidence, "证据门槛降级") {
+				t.Fatal("降级原因未写入 evidence")
+			}
+			// 降级后同样参数重放必须幂等（工具超时重试场景）。
+			if err := d.RecordFindingRetestResult(t.Context(), c.ID, tc.verdict, "summary", "proof"); err != nil {
+				t.Fatal("replay not idempotent", err)
+			}
+			if err := d.FinishFindingRetest(r.ID, "completed", ""); err != nil {
+				t.Fatal(err)
+			}
+			f, _ := d.GetFinding(fid)
+			if f.EvidenceGrade != tc.wantGrade {
+				t.Fatalf("grade=%s want=%s", f.EvidenceGrade, tc.wantGrade)
 			}
 		})
 	}

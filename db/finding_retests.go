@@ -22,6 +22,7 @@ type FindingRetest struct {
 	ConversationID *int64          `json:"conversation_id"`
 	Status         string          `json:"status"`
 	Verdict        string          `json:"verdict"`
+	ClaimedVerdict string          `json:"claimed_verdict"`
 	Notes          string          `json:"notes"`
 	Snapshot       json.RawMessage `json:"snapshot,omitempty"`
 	Summary        string          `json:"summary"`
@@ -32,7 +33,7 @@ type FindingRetest struct {
 	FinishedAt     *time.Time      `json:"finished_at"`
 }
 
-const retestCols = `id, finding_id, conversation_id, status, verdict, notes, summary, evidence, error, created_at, started_at, finished_at`
+const retestCols = `id, finding_id, conversation_id, status, verdict, claimed_verdict, notes, summary, evidence, error, created_at, started_at, finished_at`
 
 // ActiveFindingRetest is the small status payload polled by the findings list.
 // Finding IDs use the same string representation as the findings API.
@@ -63,7 +64,7 @@ func (d *DB) ListActiveFindingRetests(ctx context.Context) ([]ActiveFindingRetes
 
 func scanRetest(row interface{ Scan(...any) error }) (*FindingRetest, error) {
 	r := &FindingRetest{}
-	err := row.Scan(&r.ID, &r.FindingID, &r.ConversationID, &r.Status, &r.Verdict, &r.Notes,
+	err := row.Scan(&r.ID, &r.FindingID, &r.ConversationID, &r.Status, &r.Verdict, &r.ClaimedVerdict, &r.Notes,
 		&r.Summary, &r.Evidence, &r.Error, &r.CreatedAt, &r.StartedAt, &r.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -178,8 +179,36 @@ func (d *DB) StartFindingRetest(ctx context.Context, id int64) (bool, error) {
 	return n == 1, err
 }
 
+// hasVerificationActivity 判断本次复测会话在启动之后，是否留下至少一条
+// 「宿主写入、执行成功、非元工具」的 tool_result。
+//
+// 这是「代码优先于模型输出」的代码级抓手：conversation_activities 由
+// agent/capture.go 在工具执行结束时写入，模型无法自行伪造或复制；只认
+// tool_result + is_error=false，且排除读取上下文/保存结论两个元工具，
+// 避免「读一次上下文再写结论」凑数过关。
+//
+// 盲注/时间差这类没有 HTTP 响应包的复测不会被误伤：只要实际调用过
+// Bash/HTTP 等工具做验证，就会有对应的 tool_result。
+func (d *DB) hasVerificationActivity(ctx context.Context, conversationID int64) (bool, error) {
+	var n int
+	err := d.QueryRowContext(ctx, `SELECT count(*) FROM conversation_activities
+WHERE conversation_id=$1
+  AND kind='tool_result'
+  AND is_error=false
+  AND tool IS NOT NULL AND tool <> ''
+  AND tool NOT IN ('get_finding_retest_context','record_finding_retest_result')
+  AND created_at > COALESCE(
+        (SELECT started_at FROM finding_retests WHERE conversation_id=$1),
+        (SELECT created_at FROM finding_retests WHERE conversation_id=$1))`, conversationID).Scan(&n)
+	return n > 0, err
+}
+
 // RecordFindingRetestResult never accepts a finding ID: ownership comes from the
 // runtime conversation. Identical retries are safe; a second verdict is refused.
+//
+// 证据门槛（对标 Xalgorix 双 Agent 自校验）：模型声称 reproduced/fixed 时，
+// 服务端强制校验本次会话存在真实的验证工具执行记录。没有就降级为
+// inconclusive，原判保存在 claimed_verdict 供审计。模型说了不算，代码说了算。
 func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64, verdict, summary, evidence string) error {
 	if verdict != "reproduced" && verdict != "fixed" && verdict != "inconclusive" {
 		return errors.New("verdict 必须为 reproduced / fixed / inconclusive")
@@ -191,8 +220,22 @@ func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64
 	if len(summary) > 16000 || len(evidence) > 128000 {
 		return errors.New("复测结论过长（summary ≤ 16KB，evidence ≤ 128KB）")
 	}
-	res, err := d.ExecContext(ctx, `UPDATE finding_retests SET verdict=$2,summary=$3,evidence=$4
-	WHERE conversation_id=$1 AND status='running' AND (verdict='' OR (verdict=$2 AND summary=$3 AND evidence=$4))`, conversationID, verdict, summary, evidence)
+	claimed := verdict
+	if verdict == "reproduced" || verdict == "fixed" {
+		verified, err := d.hasVerificationActivity(ctx, conversationID)
+		if err != nil || !verified {
+			reason := "本次会话未记录到成功的验证工具执行（无有效 tool_result）"
+			if err != nil {
+				reason = "证据门槛检查失败：" + err.Error()
+			}
+			verdict = "inconclusive"
+			evidence = "【证据门槛降级】模型判定 " + claimed + "，但" + reason +
+				"；系统强制降为 inconclusive（原判已记入 claimed_verdict）。请用实际工具验证后重新发起复测。\n\n" + evidence
+		}
+	}
+	res, err := d.ExecContext(ctx, `UPDATE finding_retests SET verdict=$2,claimed_verdict=$3,summary=$4,evidence=$5
+	WHERE conversation_id=$1 AND status='running' AND (verdict='' OR (verdict=$2 AND claimed_verdict=$3 AND summary=$4 AND evidence=$5))`,
+		conversationID, verdict, claimed, summary, evidence)
 	if err != nil {
 		return err
 	}
@@ -202,6 +245,14 @@ func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64
 		return ErrRetestNotRunning
 	}
 	return nil
+}
+
+// FindingRetestVerdictForConversation returns the system-final verdict and the
+// model-claimed verdict without loading the (potentially large) snapshot. Used
+// by the result tool to tell the agent it was downgraded.
+func (d *DB) FindingRetestVerdictForConversation(ctx context.Context, conversationID int64) (verdict, claimed string, err error) {
+	err = d.QueryRowContext(ctx, `SELECT verdict, claimed_verdict FROM finding_retests WHERE conversation_id=$1`, conversationID).Scan(&verdict, &claimed)
+	return
 }
 
 // FinishFindingRetest seals the result. Cancellation/failure takes precedence

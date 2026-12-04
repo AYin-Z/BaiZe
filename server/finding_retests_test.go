@@ -72,6 +72,16 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	return s, fid
 }
 
+// seedRetestToolResult 模拟宿主记录的一次成功验证工具调用（P0 证据门槛）。
+func seedRetestToolResult(t *testing.T, pg *db.DB, convID int64) {
+	t.Helper()
+	_, err := pg.Exec(`INSERT INTO conversation_activities(conversation_id,worker,kind,tool,is_error,summary,created_at)
+VALUES ($1,'retester','tool_result','Bash',false,'验证请求',now()+interval '1 second')`, convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func setRetestProvider(s *Server, p retestProvider) {
 	s.chatAgent = agent.NewChatAgent(p, "test", s.m.dir, nil, 10000)
 	s.chatAgent.SetNonStreaming(func() bool { return true })
@@ -145,6 +155,7 @@ func TestRetestActiveStatusLifecycle(t *testing.T) {
 		}
 		check("running", c.ID)
 		if terminal == "completed" {
+			seedRetestToolResult(t, s.m.pg, c.ID)
 			if err := s.m.pg.RecordFindingRetestResult(t.Context(), c.ID, "fixed", "summary", "proof"); err != nil {
 				t.Fatal(err)
 			}
@@ -266,6 +277,11 @@ func TestRetestFixedUpdatesFindingThroughConversation(t *testing.T) {
 	var calls atomic.Int32
 	setRetestProvider(s, retestProvider{complete: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 		if calls.Add(1) == 1 {
+			// 先补一条宿主记录的验证工具调用，否则 fixed 会被证据门槛降级。
+			if _, err := s.m.pg.Exec(`INSERT INTO conversation_activities(conversation_id,worker,kind,tool,is_error,summary,created_at)
+SELECT conversation_id,'retester','tool_result','Bash',false,'验证请求',now()+interval '1 second' FROM finding_retests WHERE finding_id=$1 AND status='running'`, fid); err != nil {
+				t.Error(err)
+			}
 			return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "fixed-result", Name: "record_finding_retest_result", Input: json.RawMessage(`{"verdict":"fixed","summary":"修复生效","evidence":"原触发条件失效，正常对照仍可用。"}`)}}}, "tool_use", llm.Usage{}, nil
 		}
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("结论已保存")}}, "end_turn", llm.Usage{}, nil
