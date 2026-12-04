@@ -932,6 +932,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/batch", s.createTasksBatch)
 	// 漏洞情报时间流（对标破军 Pojun「NVD/KEV/GHSA/PoC」）：列表/查询/任务关联。
 	mux.HandleFunc("GET /api/vuln-intel", s.vulnIntelHandler)
+	mux.HandleFunc("POST /api/vuln-intel/sync", s.vulnIntelSyncHandler)
 	mux.HandleFunc("GET /api/vuln-intel/{cve}", s.vulnIntelByCVEHandler)
 	mux.HandleFunc("POST /api/vuln-intel/{id}/link", s.vulnIntelLinkHandler)
 	mux.HandleFunc("GET /api/tasks/{id}/vuln-intel", s.taskVulnIntelHandler)
@@ -940,6 +941,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/webshells", s.webshellsHandler)
 	mux.HandleFunc("PATCH /api/webshells/{id}", s.webshellUpdateHandler)
 	mux.HandleFunc("DELETE /api/webshells/{id}", s.webshellDeleteHandler)
+	// Payload Lab（受控形态）：模板列表 / 渲染登记 / 载荷台账；不含外联 C2 通道。
+	mux.HandleFunc("GET /api/payload-lab/templates", s.payloadLabTemplatesHandler)
+	mux.HandleFunc("POST /api/payload-lab/render", s.payloadLabRenderHandler)
+	mux.HandleFunc("GET /api/payload-lab/sessions", s.payloadLabSessionsHandler)
 	// Multi-agent delegation ledger: list / inspect / cancel subagents.
 	mux.HandleFunc("GET /api/delegations", s.listSubagents)
 	mux.HandleFunc("GET /api/delegations/{id}", s.getSubagent)

@@ -2026,3 +2026,22 @@ CREATE TABLE IF NOT EXISTS llm_role_bindings (
     profile_id  BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- payload_sessions：受控载荷台账（Payload Lab）。
+-- 记录一次"载荷模板渲染/派发"的留痕：模板 id、类别、规范化参数、渲染文本摘要、
+-- 关联任务与 WebShell 资产（若已登记）。只存描述性配置，不含可执行载荷。
+-- 用途：授权测试的载荷登记、回连台账关联与事后复核审计——不是外联 C2 通道。
+CREATE TABLE IF NOT EXISTS payload_sessions (
+    id            BIGSERIAL PRIMARY KEY,
+    task_id       BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    webshell_id   BIGINT REFERENCES webshell_assets(id) ON DELETE SET NULL,
+    template_id   TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('heartbeat','probe','marker')),
+    config        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    text_digest   TEXT NOT NULL DEFAULT '',   -- 渲染文本的 sha256 摘要（不存全文）
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    operator      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_payload_sessions_task ON payload_sessions(task_id);
+CREATE INDEX IF NOT EXISTS idx_payload_sessions_webshell ON payload_sessions(webshell_id);
+CREATE INDEX IF NOT EXISTS idx_payload_sessions_created ON payload_sessions(created_at DESC);

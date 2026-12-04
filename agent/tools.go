@@ -1143,17 +1143,37 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 				items = []intentItem{a.intentItem}
 			}
 
+			// Plan Review：落库前的代码级评审（重复/上限）。评审意见随返回回喂模型，
+			// 形成"评审→回告→重规划"回路；既有锚点/资产拦截校验仍在 addOneIntent 内。
+			summaries := make([]string, len(items))
+			for i, it := range items {
+				summaries[i] = it.Summary
+			}
+			var existing []string
+			if t.ts != nil {
+				if all, e := t.ts.ListByKind(db.KindIntent, 300); e == nil {
+					existing = activeIntentSummaries(all)
+				}
+			}
+			review := reviewPlannedIntents(summaries, existing)
+
 			ids := make([]int64, len(items))
 			errs := map[string]string{}
 			createdAny := false
-			for i, it := range items {
-				id, err := t.addOneIntent(it)
+			for _, i := range review.Accepted {
+				id, err := t.addOneIntent(items[i])
 				if err != nil {
 					errs[strconv.Itoa(i)] = err.Error()
 					continue
 				}
 				ids[i] = id
 				createdAny = true
+			}
+			// 被评审拒绝的条目，把理由写进 errs（模型下一轮能看到为何没派）。
+			for _, ri := range review.Reviewed {
+				if !ri.Accepted && ri.Reason != "" {
+					errs[strconv.Itoa(ri.Index)] = "Plan Review：" + ri.Reason
+				}
 			}
 
 			// 人经主 agent 直投意图 → 若任务已 done（无 open 目标的 goalless 分支），把它
@@ -1174,6 +1194,8 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			if len(errs) > 0 {
 				out["errors"] = errs
 			}
+			// 评审回告：逐条 accepted/reason，模型据此调整下一轮（回路闭环）。
+			out["review"] = review.Reviewed
 			return jsonResult(out)
 		})
 }

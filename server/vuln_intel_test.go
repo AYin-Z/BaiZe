@@ -130,3 +130,24 @@ func TestVulnIntelLinkMissingTask(t *testing.T) {
 		t.Fatalf("link 到不存在任务 status=%d 应 400", rec.Code)
 	}
 }
+
+// TestVulnIntelSyncParamValidation 无需 DB：非法参数应在碰存储前就 400。
+func TestVulnIntelSyncParamValidation(t *testing.T) {
+	s := &Server{} // 无 Manager：走到存储检查会 503，参数错误应抢先 400
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"bad source", `{"source":"evil"}`},
+		{"bad days", `{"source":"nvd","days":365}`},
+		{"bad json", `{`},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(http.MethodPost, "/api/vuln-intel/sync", bytes.NewBufferString(c.body))
+		w := httptest.NewRecorder()
+		s.vulnIntelSyncHandler(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("[%s] 期望 400，got %d body=%s", c.name, w.Code, w.Body.String())
+		}
+	}
+}
