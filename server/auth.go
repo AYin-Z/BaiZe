@@ -90,6 +90,12 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 		}
 	}
 	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) >= 32 {
+		// G5：强制收紧已有 key 权限为 0600（仅 owner 可读写）。历史部署可能以
+		// 过宽权限（0644/0755）创建 key，读取成功路径此前不纠偏——签名密钥必须
+		// 恒 0600。失败仅告警不阻断（读已成功，key 可用；Windows 上 chmod 位 no-op）。
+		if cerr := os.Chmod(path, 0o600); cerr != nil {
+			log.Printf("[auth] JWT key 权限收紧失败（忽略，仅提示）: %s: %v", path, cerr)
+		}
 		return []byte(strings.TrimSpace(string(data))), nil
 	}
 	buf := make([]byte, 32)
