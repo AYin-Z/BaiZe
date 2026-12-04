@@ -100,6 +100,12 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 			res, err = actool.Errorf(fmt.Sprintf("工具 %s 内部错误：%v（本次调用已失败，可换个参数或改用别的工具）", g.Name(), r)), nil
 		}
 	}()
+	// 执行层观测点（六个）：只打 trace、不阻断。用 defer 挂载，覆盖所有返回路径
+	// （deny/ask/sanitize/allow/panic），且独立于 untrustedOn() 开关——运行时信号
+	// （进程树/memfd/beacon）只要开了 OTel 就留证据。av 在下方守卫判定中赋值，
+	// defer 闭包捕获其最终值；enabled=false 时 observeExecution 第一行返回，零开销。
+	var av artifactVerdict
+	defer func() { observeExecution(ctx, g.Name(), in, av) }()
 	// ASI06 跨调用数据流检查（差距4）：本次工具参数是否引用了此前记录的外部内容
 	// （WebFetch / mcp__* 返回的原始文本）。命中即"外部来源 → 上下文 → 参数引用"的
 	// 数据流，是静态围栏（untrusted.go）看不到的那一半。在真正执行前判定：
@@ -126,7 +132,7 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 		if tc != nil {
 			wd = tc.WorkingDir
 		}
-		av := guardArtifactConsumption(g.Name(), in, wd)
+		av = guardArtifactConsumption(g.Name(), in, wd)
 		switch av.Action {
 		case "deny":
 			// P0-6：蜜罐指纹命中 → 蜜罐专用文案（主动识破），否则目标产物隔离文案。
