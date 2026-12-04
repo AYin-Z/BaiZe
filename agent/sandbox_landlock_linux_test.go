@@ -175,3 +175,44 @@ func TestSandboxRlimitSpecs(t *testing.T) {
 		t.Error("非法 RLIMIT_CPU 应报错")
 	}
 }
+
+// TestSandboxPrivDropParse 验证降权开关解析：默认关、UID 单独、UID+GID、非法值。
+func TestSandboxPrivDropParse(t *testing.T) {
+	t.Setenv(envSandboxUID, "")
+	t.Setenv(envSandboxGID, "")
+	if _, _, want := sandboxPrivDrop(); want {
+		t.Fatal("未设置时应为未启用（默认不降权）")
+	}
+
+	t.Setenv(envSandboxUID, "1234")
+	t.Setenv(envSandboxGID, "")
+	if u, g, want := sandboxPrivDrop(); !want || u != 1234 || g != 0 {
+		t.Errorf("只设 UID=1234 应 uid=1234 gid=0 want=true，got %d %d %v", u, g, want)
+	}
+
+	t.Setenv(envSandboxUID, " 1234 ")
+	t.Setenv(envSandboxGID, " 5678 ")
+	if u, g, want := sandboxPrivDrop(); !want || u != 1234 || g != 5678 {
+		t.Errorf("UID+GID 应 trim 后生效，got %d %d %v", u, g, want)
+	}
+
+	// 非法值 → 视为未启用（不降权、不 panic）
+	for _, bad := range []string{"abc", "-1", "1.5", "0x10"} {
+		t.Setenv(envSandboxUID, bad)
+		if _, _, want := sandboxPrivDrop(); want {
+			t.Errorf("非法 UID=%q 应视为未启用", bad)
+		}
+	}
+	t.Setenv(envSandboxUID, "1234")
+	t.Setenv(envSandboxGID, "nope")
+	if _, _, want := sandboxPrivDrop(); want {
+		t.Error("非法 GID 应视为未启用")
+	}
+
+	// uid=0 是合法的显式值（root），应启用
+	t.Setenv(envSandboxUID, "0")
+	t.Setenv(envSandboxGID, "0")
+	if u, g, want := sandboxPrivDrop(); !want || u != 0 || g != 0 {
+		t.Errorf("UID=0 应启用（显式 root），got %d %d %v", u, g, want)
+	}
+}

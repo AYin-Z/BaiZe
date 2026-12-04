@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,6 +39,31 @@ func New(cfg actool.WebFetchConfig) actool.CoreTool {
 }
 
 const maxFetchBytes = 2 << 20 // 2 MiB
+
+// egressCheck 是运营方声明的出网白名单校验器（P2-1）。默认 nil = 不启用，
+// 不改变现状。server 从 settings `egress_allowlist` 构造并注入：返回非空错误
+// 即拒绝抓取（提示语由注入方给出，保持与现有 "Error:" 前缀风格一致）。
+// 用 atomic 避免并发读写竞态（webFetchRunner 在多个 agent 并发跑）。
+var egressCheck atomic.Value // func(host string) error
+
+// SetEgressCheck 注入出网校验器；nil 表示关闭（默认）。
+func SetEgressCheck(fn func(host string) error) {
+	if fn == nil {
+		egressCheck.Store((func(host string) error)(nil))
+		return
+	}
+	egressCheck.Store(fn)
+}
+
+// checkEgressHost 若已注入校验器则执行；未注入返回 nil（放行）。
+func checkEgressHost(host string) error {
+	if v := egressCheck.Load(); v != nil {
+		if fn, ok := v.(func(host string) error); ok && fn != nil {
+			return fn(host)
+		}
+	}
+	return nil
+}
 
 // isSensitiveFetchIP 判定 WebFetch 必须拒绝的目标 IP。
 //
@@ -274,6 +300,12 @@ func webFetchRunner(cfg actool.WebFetchConfig) func(context.Context, json.RawMes
 		}
 		if literalSensitiveHost(in.URL) {
 			return actool.Errorf("Error: url resolves to a blocked address (link-local/multicast, e.g. cloud metadata 169.254.169.254)"), nil
+		}
+		// P2-1 运营方出网白名单：URL host 不在白名单内 → 拒绝。空白名单 = 未启用。
+		if u, err := url.Parse(in.URL); err == nil && u.Host != "" {
+			if e := checkEgressHost(u.Host); e != nil {
+				return actool.Errorf("Error: " + e.Error()), nil
+			}
 		}
 		if ext := staticAssetExt(in.URL); ext != "" {
 			return actool.Errorf("Error: WebFetch does not fetch static assets (" + ext + " file). It reads HTML pages, documentation, and API responses — not linked resources like scripts, styles, images, or fonts. Fetch the page that references this asset instead."), nil

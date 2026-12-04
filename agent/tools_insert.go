@@ -42,6 +42,26 @@ func assetInterceptCandidates(item assetInputItem) (domains, ips, urls []string)
 	return domains, ips, urls
 }
 
+// scopeInterceptCandidates 提取一条 add_task_scope 项的 域名/IP/URL 候选串，用于
+// P2-2 资产闸门判定（与 insertAssets 同一套规则）。kind→候选映射：
+//   - root_domain/subdomain → value 作域名；
+//   - ip/cidr → value 作 IP/CIDR；
+//   - company → 无网络候选（由公司名下资产另行判定，不在此处拦截）；
+//   - icp/keyword → 无网络候选（备案号/关键词不构成 host，放行由后续资产判定）。
+func scopeInterceptCandidates(kind, value string) (domains, ips, urls []string) {
+	switch kind {
+	case "root_domain", "subdomain":
+		if v := strings.TrimSpace(value); v != "" {
+			domains = []string{v}
+		}
+	case "ip", "cidr":
+		if v := strings.TrimSpace(value); v != "" {
+			ips = []string{v}
+		}
+	}
+	return domains, ips, urls
+}
+
 // assetInputLabel 返回一条待插入资产的简短标识，用于拦截说明消息。
 func assetInputLabel(item assetInputItem) string {
 	typ := strings.TrimSpace(item.Type)
@@ -474,7 +494,26 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 			}
 			var added []map[string]any
 			errs := map[string]string{}
+			// P2-2 Fence scope 冻结：add_task_scope 是【刻意扩大】测试范围，必须与
+			// insert_assets 走同一套资产闸门（全局 ∪ 任务级 block；任务级 allow）。
+			// 任务有启用 allow 规则（= 运营方已冻结 scope）时，越出 allow 范围的 scope
+			// 项一律拒绝——否则 planner 可绕过 insert_assets 的闸门、用 add_task_scope
+			// 静默扩大授权边界。与 insertAssets 一致：规则读取失败则跳过（不阻断）。
+			scopeBlock, _ := t.as.ListAssetInterceptRules()
+			var scopeAllow []db.AssetInterceptRule
+			if t.taskID > 0 {
+				if tb, ta, err := t.as.TaskInterceptRulesSplit(t.taskID); err == nil {
+					scopeBlock = append(scopeBlock, tb...)
+					scopeAllow = ta
+				}
+			}
 			for i, e := range items {
+				// 提取该 scope 项的候选串，走资产闸门判定。
+				domains, ips, urls := scopeInterceptCandidates(strings.TrimSpace(e.Kind), strings.TrimSpace(e.Value))
+				if d := db.EvaluateAssetGate(scopeBlock, scopeAllow, domains, ips, urls); !d.Allowed {
+					errs[strconv.Itoa(i)] = "scope 项 " + e.Kind + ":" + e.Value + " 不在任务允许(冻结)范围内，拒绝扩大测试范围 — " + d.Reason
+					continue
+				}
 				ts, err := t.as.AddAgentScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
 				if err != nil {
 					errs[strconv.Itoa(i)] = err.Error()

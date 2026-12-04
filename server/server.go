@@ -404,6 +404,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		go s.runCredentialProcessor()
 	}
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
+	s.wireEgressAllowlist()   // P2-1 运营方出网白名单:注入 webfetch 校验器
 	return s
 }
 
@@ -3943,6 +3944,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"proxy_reconnect_interval_seconds":    func() int { _, d := s.proxyReconnectConfig(); return int(d / time.Second) }(),
 		"show_egress_ip":                      s.m.pg.GetBool(settingShowEgressIP, false),
 		"egress_probe_url":                    s.m.EgressProbeURL(),
+		"egress_allowlist":                    s.egressAllowlistSetting(),
 		"python_interpreter":                  strings.TrimSpace(pyStored), // 用户/自动设的值(空=用运行时检测)
 		"workers":                             s.m.Workers(),               // 并发工作 agent 数(默认3)；对之后启动的任务生效
 		"worker_pools":                        s.m.WorkerPools(),           // 非空时按池顺序绑定 worker 会话
@@ -4042,6 +4044,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ProxyReconnectInterval *int          `json:"proxy_reconnect_interval_seconds"`
 		ShowEgressIP           *bool         `json:"show_egress_ip"`     // 在顶栏显示直连/全局代理出口 IP；默认关
 		EgressProbeURL         *string       `json:"egress_probe_url"`   // null=不改；空串=默认公共探测服务
+		EgressAllowlist        *string       `json:"egress_allowlist"`   // 运营方出网白名单(逗号/空白分隔 host glob)；null=不改，""=清空(关闭)
 		PythonInterp           *string       `json:"python_interpreter"` // 自定义脚本工具的 python 解释器路径
 		Workers                *int          `json:"workers"`            // 并发工作 agent 数(>0)；对之后启动的任务生效
 		WorkerPools            *[]WorkerPool `json:"worker_pools"`
@@ -4318,6 +4321,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.EgressProbeURL != nil {
 		values[settingEgressProbeURL] = *req.EgressProbeURL
+	}
+	if req.EgressAllowlist != nil {
+		values[settingEgressAllowlist] = strings.TrimSpace(*req.EgressAllowlist)
+		// 白名单变更即时生效：重注入 webfetch 校验器，无需重建 agent/重启。
+		s.wireEgressAllowlist()
 	}
 	if req.ShowEgressIP != nil {
 		values[settingShowEgressIP] = strconv.FormatBool(*req.ShowEgressIP)

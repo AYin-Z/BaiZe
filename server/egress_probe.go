@@ -23,11 +23,55 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Autumn-27/baize/internal/egress"
 	"github.com/Autumn-27/baize/internal/httpidentity"
+	"github.com/Autumn-27/baize/internal/webfetch"
 	"github.com/Autumn-27/baize/traffic"
 )
 
 const settingEgressProbeURL = "egress_probe_url"
+
+// settingEgressAllowlist 是运营方声明的出网白名单（P2-1）：逗号/空白分隔的
+// host glob，如 "*.corp.example, targets.internal"。空/未设置 = 关闭（不限制出网）。
+// WebFetch 每次抓取前由 wireEgressAllowlist 注入的校验器判定。
+const settingEgressAllowlist = "egress_allowlist"
+
+// wireEgressAllowlist 把 settings `egress_allowlist` 注入 webfetch 出网校验器。
+// 每次启动/设置变更时调用；空白名单 → 注入 nil（关闭，不改变现状）。
+func (s *Server) wireEgressAllowlist() {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		webfetch.SetEgressCheck(nil)
+		return
+	}
+	raw, _, err := s.m.pg.GetSetting(settingEgressAllowlist)
+	if err != nil || raw == "" {
+		webfetch.SetEgressCheck(nil)
+		return
+	}
+	patterns := egress.ParseList(raw)
+	if len(patterns) == 0 {
+		webfetch.SetEgressCheck(nil)
+		return
+	}
+	webfetch.SetEgressCheck(func(host string) error {
+		if egress.Allowed(host, patterns) {
+			return nil
+		}
+		return fmt.Errorf("目标 %s 不在运营方出网白名单内，拒绝抓取", host)
+	})
+}
+
+// egressAllowlistSetting 返回 settings 当前的白名单字符串（getSettings 用）。
+func (s *Server) egressAllowlistSetting() string {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return ""
+	}
+	v, _, err := s.m.pg.GetSetting(settingEgressAllowlist)
+	if err != nil {
+		return ""
+	}
+	return v
+}
 
 // defaultEgressProbes 按顺序尝试，第一个成功即停；自定义地址为空时使用。
 var defaultEgressProbes = []string{

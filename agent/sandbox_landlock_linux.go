@@ -101,6 +101,20 @@ const (
 	envSandboxDirs     = "BAZE_SANDBOX_DIRS"
 	envSandboxLandlock = "BAZE_SANDBOX_LANDLOCK"
 
+	// envSandboxUID/GID 是「真正降 uid」的部署级开关（默认关）。
+	// 设了之后，沙箱子进程在 exec bash 前把 real/effective uid+gid 降到指定值，
+	// 使 agent 子进程与服务端不再同 uid——即使服务端同 uid 能读 jwt.key / transcript，
+	// 降权后的 agent 也读不到（跨 uid 权限拒绝）。
+	//
+	// 前提与降级（如实说明，不夸大）：
+	//   - 降 uid 需 CAP_SETUID（通常要求服务端以 root/CAP 运行）；权限不足时按
+	//     auto 策略告警并继续（fail-open），strict 策略下 fail-closed。
+	//   - 降权不可逆（子进程拿不回 root），因此必须与写白名单目录权限搭配：
+	//     降权后 agent 需能在 BAZE_SANDBOX_DIRS 声明的目录里读写。
+	//   - UID 与 GID 建议成对设置；只设 UID 时 GID 跟随 0（保留 primary group）。
+	envSandboxUID = "BAZE_SANDBOX_UID"
+	envSandboxGID = "BAZE_SANDBOX_GID"
+
 	envRLimitCPU    = "BAZE_SANDBOX_RLIMIT_CPU"
 	envRLimitFsize  = "BAZE_SANDBOX_RLIMIT_FSIZE"
 	envRLimitNofile = "BAZE_SANDBOX_RLIMIT_NOFILE"
@@ -178,11 +192,68 @@ func runSandboxChild(args []string) int {
 		}
 	}
 
+	// 降权必须在 exec 目标（bash）之前：exec 保留已施加的 landlock 限制，且降权
+	// 不可逆（子进程拿不回 root）。因此放在 landlock 之后、exec 之前。
+	if uid, gid, want := sandboxPrivDrop(); want {
+		if err := dropPrivileges(uid, gid); err != nil {
+			if mode == "strict" {
+				fmt.Fprintf(os.Stderr, "[sandbox] privilege drop failed (strict): %v\n", err)
+				return 1
+			}
+			fmt.Fprintf(os.Stderr, "[sandbox] privilege drop degraded (uid=%d gid=%d): %v\n", uid, gid, err)
+		} else {
+			fmt.Fprintf(os.Stderr, "[sandbox] privileges dropped to uid=%d gid=%d (pid=%d)\n", uid, gid, os.Getpid())
+		}
+	}
+
 	if err := syscall.Exec(target, rest, os.Environ()); err != nil {
 		fmt.Fprintf(os.Stderr, "[sandbox] exec %s: %v\n", target, err)
 		return 1
 	}
 	return 0
+}
+
+// sandboxPrivDrop 解析降权开关：want=false 表示未启用（默认，不降权）。
+// 只设 UID 时 GID 跟随 0（保留 primary group）。任一值非法 → 视为未启用。
+func sandboxPrivDrop() (uid, gid int, want bool) {
+	uv := strings.TrimSpace(os.Getenv(envSandboxUID))
+	gv := strings.TrimSpace(os.Getenv(envSandboxGID))
+	if uv == "" {
+		return 0, 0, false // 未启用
+	}
+	u, err := strconv.Atoi(uv)
+	if err != nil || u < 0 {
+		return 0, 0, false
+	}
+	g := 0
+	if gv != "" {
+		g, err = strconv.Atoi(gv)
+		if err != nil || g < 0 {
+			return 0, 0, false
+		}
+	}
+	return u, g, true
+}
+
+// dropPrivileges 把当前进程的 uid/gid 降到目标值。降权不可逆：拿不回原 uid。
+// 需 CAP_SETUID；失败（EPERM）由调用方按 auto/strict 策略降级。
+func dropPrivileges(uid, gid int) error {
+	if err := syscall.Setgroups([]int{}); err != nil {
+		return fmt.Errorf("setgroups: %w", err)
+	}
+	if gid > 0 {
+		if err := syscall.Setgid(gid); err != nil {
+			return fmt.Errorf("setgid(%d): %w", gid, err)
+		}
+	}
+	if err := syscall.Setuid(uid); err != nil {
+		return fmt.Errorf("setuid(%d): %w", uid, err)
+	}
+	// 二次 Setuid：清掉 saved-uid，彻底无法提回（降权不可逆）。
+	if err := syscall.Setuid(uid); err != nil {
+		return fmt.Errorf("setuid(irrevocable %d): %w", uid, err)
+	}
+	return nil
 }
 
 // sandboxLandlockMode 读取 landlock 模式：auto（默认）/strict/off。
