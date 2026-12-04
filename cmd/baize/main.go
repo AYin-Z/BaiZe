@@ -75,6 +75,13 @@ func warnIfExposed(addr string) {
 // whether to relaunch us (see selfupdate.ExitRestart) — so the body has to live
 // in a function that can *return* rather than os.Exit past its own defers.
 func main() {
+	// 隐藏子命令 "__sandbox__"（Linux landlock/rlimit self-reexec，G4）：
+	// 由 sandboxProc.prepare 注入 cmd.Path/Args。必须在 run() 之前拦截——
+	// 它不启动服务器/不绑端口/不碰配置，只 apply rlimit + landlock 后
+	// syscall.Exec 真正目标。非 Linux 平台 RunSandboxChild 是 stub。
+	if len(os.Args) > 1 && os.Args[1] == "__sandbox__" {
+		os.Exit(agent.RunSandboxChild(os.Args[2:]))
+	}
 	os.Exit(run())
 }
 
