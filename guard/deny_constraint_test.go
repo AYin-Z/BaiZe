@@ -30,7 +30,7 @@ func newTestInterceptor(t *testing.T) *intercept.Interceptor {
 // 没有 deny 约束时保持原行为（不介入）。
 func TestDenyConstraintForcesApprovalPath(t *testing.T) {
 	ic := newTestInterceptor(t)
-	input, _ := json.Marshal(map[string]string{"command": "ls -la"})
+	input, _ := json.Marshal(map[string]string{"command": "touch /tmp/deny-probe"})
 
 	// 有 deny 约束 + 已取消 ctx → block（说明走了 ask 分流而非放行）。
 	gWith := NewWithInterceptor(ic)
@@ -53,7 +53,7 @@ func TestDenyConstraintCheckIsLive(t *testing.T) {
 	flag := false
 	g := NewWithInterceptor(ic)
 	g.SetDenyConstraintCheck(func() bool { return flag })
-	input, _ := json.Marshal(map[string]string{"command": "ls"})
+	input, _ := json.Marshal(map[string]string{"command": "touch /tmp/deny-live"})
 
 	// 初次无约束 → 放行。
 	if blocked, _, _ := g.Hooks().PreToolUse(canceledCtx(), "Bash", input); blocked {

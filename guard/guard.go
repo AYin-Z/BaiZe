@@ -75,6 +75,9 @@ type Guard struct {
 	// with a repeated fingerprint within the window trip the detector and are
 	// blocked to prevent runaway retry loops. nil = 循环检测未启用.
 	loop *LoopDetector
+	// strictDenyEscalation 恢复历史「有 deny 约束就全量审批」的行为，供高敏任务使用。
+	// 默认 false：只读探测(A0/A1)放行，A2+ 仍逐条转人工审批。
+	strictDenyEscalation bool
 }
 
 // SetDenyConstraintCheck installs a live check for this task's deny constraints.
@@ -103,6 +106,11 @@ func (g *Guard) SetActionBudget(b *ActionBudget) { g.budget = b }
 
 // SetLoopDetector installs the task's 动作指纹死循环检测器(§7.2). nil disables.
 func (g *Guard) SetLoopDetector(d *LoopDetector) { g.loop = d }
+
+// SetStrictDenyEscalation restores the legacy blanket approval: with any
+// deny constraint on the task, even A0/A1 read-only calls require human
+// approval. Off by default after the approval-noise fix.
+func (g *Guard) SetStrictDenyEscalation(on bool) { g.strictDenyEscalation = on }
 
 // isSkillTool reports whether the hook event is a skill invocation. The skill
 // meta-tool is named "Skill" (norma), matched case-insensitively so a deny rule
@@ -235,11 +243,34 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		return g.ruleTail(ctx, ev)
 	}
 
-	// --- 2. 无 Fence（或未激活）：旧「deny 清单→全量升级人工审批」。 ---
+	// --- 2. 无 Fence（或未激活）：deny 约束 + 动作分级。 ---
+	// 历史实现：任务只要声明了任意 deny 约束，就把【每一次】工具调用转人工审批，
+	// 连 ls/curl/nmap 这类只读探测都要点确认。一条「禁止攻击范围外资产」就能让整个
+	// 任务变成逐条点确认；而拦截规则里的 ask/allow 在这一分支里根本不参与判断，
+	// 所以设置页怎么改都没反应（这就是「审批噪音」的根因）。
+	//
+	// 现在按平台自己的动作分级（§5）收敛，与 deny 约束的语义对齐——deny 描述的是
+	// 「不许造成的后果」（写、删、提权、横向、外传）：
+	//   A0/A1（只读观测、单次探测）→ 放行并留痕：这类调用造不成 deny 描述的后果，
+	//     范围类约束由 system prompt + Fence/拦截规则负责；
+	//   A2+（有状态写入及以上）→ 仍逐条转人工审批，安全语义不变。
+	// 显式 deny 规则在此之前已判定；显式 ask 规则对只读调用仍然生效。
+	// 需要恢复「全量审批」的高敏任务：SetStrictDenyEscalation(true)。
 	if g.hasDenyConstraint != nil && g.hasDenyConstraint() && g.interceptor != nil {
-		if dec, matched := g.interceptor.Match(ev.ToolName, ev.Input); matched && dec.Action == "deny" {
+		dec, matched := g.interceptor.Match(ev.ToolName, ev.Input)
+		if matched && dec.Action == "deny" {
 			if res, handled := g.handleDeny(ctx, ev, dec, convID); handled {
 				return res
+			}
+		}
+		if !g.strictDenyEscalation {
+			if tier := ClassifyAction(ev.ToolName, ev.Input); tier <= TierA1 {
+				if matched && dec.Action == "ask" {
+					return g.askWithDecision(ctx, ev, dec)
+				}
+				g.record(ev.ToolName, "allow",
+					"低风险只读/探测调用（"+tier.String()+"）不升级审批；deny 约束由提示词与拦截规则约束", "")
+				return hook.Result{}
 			}
 		}
 		return g.askWithDecision(ctx, ev, intercept.Decision{
