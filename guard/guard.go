@@ -337,13 +337,47 @@ func (g *Guard) ruleTail(ctx context.Context, ev hook.Event) hook.Result {
 	convID := intercept.ConvIDFromContext(ctx)
 	dec, matched := g.interceptor.Match(ev.ToolName, ev.Input)
 	if !matched {
-		// No rule matched. Ask the LLM fallback judge (if enabled); when it is off
-		// or unwired, keep current behavior and allow.
-		d, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input)
-		if !judged {
-			return hook.Result{}
+		// P0-1（2026-12-04，对照 GHSA-9fqx-7xv3-gj58「一句话变 shell」）：
+		// 无规则命中不再无条件放行。漏洞路径是「无匹配 → 直接 return 放行」，
+		// 注入命令（`curl ... $(id)` 等）正是借此落地。修复：
+		//   - Fence 激活（Task Scope 审批已授权允许清单）→ 信任 Fence，退化为判官兜底；
+		//   - 无 Fence → A3+（注入执行/提权/横向/外传/导出，含 P0-1 命令替换分级）
+		//     强制人工审批（ask，不放行），A0-A2 放行留痕（侦察的 mkdir/cp/curl
+		//     探测是正常写入，且数据流层已拦「外部数据驱动 A2」——不误伤主流程）。
+		fenceActive := false
+		if g.fence != nil && g.fence.Active() {
+			fenceActive = true
 		}
-		dec = d
+		if g.fenceLoader != nil {
+			if f := g.fenceLoader(); f != nil && f.Active() {
+				fenceActive = true
+			}
+		}
+		if !fenceActive {
+			if tier := ClassifyAction(ev.ToolName, ev.Input); tier >= TierA3 {
+				if d, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input); judged {
+					dec = d
+				} else {
+					// 判官关/未接线 → 强制人工审批，不放行（无匹配 ≠ 安全）。
+					return g.askWithDecision(ctx, ev, intercept.Decision{
+						Action:   "ask",
+						RuleName: "无规则命中·高危默认审批",
+						Message:  "本次调用无拦截规则命中且属高危动作（" + tier.String() + "），默认需人工审批（无匹配不放行）。",
+					})
+				}
+			} else {
+				// A0-A2 低危：放行留痕，不误伤侦察主流程。
+				g.record(ev.ToolName, "observe", "无规则命中·低危动作放行", "")
+				return hook.Result{}
+			}
+		} else {
+			// Fence 激活：允许清单已由 Task Scope 审批授权，退化为判官兜底。
+			d, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input)
+			if !judged {
+				return hook.Result{}
+			}
+			dec = d
+		}
 	}
 	switch dec.Action {
 	case "deny":

@@ -216,6 +216,14 @@ type triggeredRun struct {
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string) *Server {
+	// P0-2（2026-12-04，对照 GHSA-9fqx-7xv3-gj58 第二段「跨客户读凭据」）：
+	// transcript 目录（planner/worker 对话 JSONL）收紧为 0700——对话里含
+	// list_task_credentials 凭据与 curl -u user:pass 命令行，默认 0644/0755
+	// 会被 agent uid 捞走。0700 防「其他 uid」读取；同 uid 需配合降 uid
+	// （部署级，见注释），此处先收敛到私有目录，为降 uid 铺路。
+	_ = os.MkdirAll(filepath.Join(dataDir, "transcripts"), 0o700)
+	_ = os.Chmod(filepath.Join(dataDir, "transcripts"), 0o700)
+
 	key, err := loadOrCreateJWTKey(keyDir, dataDir)
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)

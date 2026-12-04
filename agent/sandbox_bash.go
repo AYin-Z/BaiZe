@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -213,10 +214,52 @@ func sandboxBashEnv(tc *actool.ToolContext) []string {
 		extra = tc.Env
 	}
 	extra = ensureBazeTaskID(extra, 0, 0) // taskID<=0 时 no-op；有值则幂等
-	if len(extra) == 0 {
-		return nil
+	// P0-2（2026-12-04，对照 GHSA-9fqx-7xv3-gj58 第三段「持久化」）：
+	// agent 子进程用独立 HOME，隔离 .pth/.curlrc/.bashrc/.gitconfig 等 dotfile
+	// 跨任务投毒——所有 agent 共享一个可写 HOME 等价于「同实例所有客户共享的
+	// 一小块内存」，写入的钩子会被后续任务自动加载。任务归属 → 按任务隔离
+	// （同任务复用、跨任务不共享）；无归属（chat/测试）→ 进程级临时（每次唯一）。
+	// 继承环境里的旧 HOME/XDG_* 一并过滤，避免重复 key（os/exec 不去重）。
+	if home := sandboxHomeDir(tc); home != "" {
+		extra = append(extra,
+			"HOME="+home,
+			"XDG_CONFIG_HOME="+home,
+			"XDG_CACHE_HOME="+home,
+		)
 	}
-	return append(os.Environ(), extra...)
+	base := os.Environ()
+	out := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		k := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			k = kv[:i]
+		}
+		if k == "HOME" || k == "XDG_CONFIG_HOME" || k == "XDG_CACHE_HOME" || k == "XDG_DATA_HOME" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, extra...)
+	return out
+}
+
+// sandboxHomeDir 计算 agent 子进程的独立 HOME 目录（P0-2 HOME 隔离）。
+// 有任务归属（BAIZE_TASK_ID>0）→ <系统临时>/baize-home-<taskID>（同任务复用、
+// 跨任务不共享，dotfile 投毒止于本任务）；无归属 → 每次 MkdirTemp 唯一（投毒不
+// 跨调用）。返回 "" 表示无法创建——调用方不设置 HOME（继承值已被过滤，无风险）。
+func sandboxHomeDir(tc *actool.ToolContext) string {
+	if tc != nil {
+		if id := bazeTaskIDFromEnv(tc.Env); id != "" && id != "0" {
+			dir := filepath.Join(os.TempDir(), "baize-home-"+id)
+			if err := os.MkdirAll(dir, 0o700); err == nil {
+				return dir
+			}
+		}
+	}
+	if d, err := os.MkdirTemp("", "baize-home-"); err == nil {
+		return d
+	}
+	return ""
 }
 
 // sandboxShellCmd 复刻 SDK shellCmd：Windows 用 PowerShell -NoProfile -NonInteractive
