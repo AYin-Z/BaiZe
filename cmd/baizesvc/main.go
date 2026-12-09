@@ -1,3 +1,5 @@
+//go:build windows
+
 // Command baizesvc wraps baize.exe as a Windows service: 开机自启、崩溃自动重启.
 //
 // 守护语义与 start.bat 完全一致：

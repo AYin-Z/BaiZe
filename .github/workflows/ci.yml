@@ -82,8 +82,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install SkillSpector (pin to baseline scanner_version)
-        run: pip install "skillspector==2.12.0"
+      - name: Install SkillSpector (pinned)
+        # 2026-12-09: 2.12.0 已从 PyPI 下架（仅剩 2.13.7/2.13.8），旧 pin 让本 job
+        # 必然失败。基线文件只做告警白名单、不校验 scanner_version，故升到 2.13.8。
+        run: pip install "skillspector==2.13.8"
       - name: Scan scannable skills (baseline-gated)
         run: |
           set -euo pipefail
