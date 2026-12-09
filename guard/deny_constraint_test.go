@@ -22,6 +22,9 @@ func newTestInterceptor(t *testing.T) *intercept.Interceptor {
 		t.Skipf("postgres unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
+	// 本地库的 intercept_enabled_tools 可能被人工收窄，这里确保测试用到的工具
+	// 进入规则匹配路径（等价于默认集合），避免环境相关的假失败。
+	enableInterceptToolsForTest(t, d, "Bash", "Skill")
 	return intercept.New(d)
 }
 

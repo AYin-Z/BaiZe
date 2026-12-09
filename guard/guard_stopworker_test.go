@@ -1,4 +1,4 @@
-﻿package guard
+package guard
 
 import (
 	"context"
@@ -69,6 +69,8 @@ func TestGuardDenyStopWorkerCancelsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	ruleID = rule.ID
+
+	enableInterceptToolsForTest(t, d, "Bash")
 
 	g := NewWithInterceptor(intercept.New(d))
 

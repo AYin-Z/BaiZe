@@ -1,4 +1,4 @@
-﻿package guard
+package guard
 
 import (
 	"context"
@@ -55,6 +55,7 @@ func TestGuardSkillContentDenyBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	ruleID = rule.ID
+	enableInterceptToolsForTest(t, d, "Bash")
 
 	g := NewWithInterceptor(intercept.New(d))
 	g.SetSkillProbe(func(name string) (string, bool) {

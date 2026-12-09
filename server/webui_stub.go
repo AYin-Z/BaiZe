@@ -1,4 +1,4 @@
-﻿//go:build !embedui
+//go:build !embedui
 
 package server
 
