@@ -7,6 +7,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # 允许手动触发（排查/复跑），也便于 fork 后第一次验证流水线可用。
+  workflow_dispatch:
 
 permissions:
   contents: read
