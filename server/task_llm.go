@@ -344,7 +344,8 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 					}
 				}
 				if streamErr != nil && !committed && ctx.Err() == nil &&
-					attempt < retries && isRetryableStreamError(streamErr) {
+					attempt < retries && isRetryableStreamError(streamErr) &&
+					!isUnreachableEndpointError(streamErr) {
 					backoff := backoffOf(attempt)
 					log.Printf("[task-llm] task %s 提交前流失败,%v 后同 provider 重试 (%d/%d): %v",
 						taskID, backoff, attempt+1, retries, streamErr)
@@ -352,6 +353,11 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 						break // 退避期间 ctx 取消 → 停止重试
 					}
 					continue
+				}
+				// 端点根本连不上时重试没有意义（沙箱出网断了），只会把退避叠加成
+				// 用户眼里的“卡死”。这里单独打一条可操作的日志，并把错误原样透传。
+				if isUnreachableEndpointError(streamErr) {
+					log.Printf("[task-llm] task %s 模型端点不可达，跳过重试（检查沙箱出网）: %v", taskID, streamErr)
 				}
 				break
 			}
@@ -372,7 +378,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 						return
 					}
 				}
-				yield(llm.StreamEvent{}, streamErr)
+				yield(llm.StreamEvent{}, wrapUnreachableEndpoint(streamErr))
 				return
 			}
 			transition, markErr := hooks.exhaust(selection, streamErr)
@@ -467,6 +473,39 @@ func isRetryableStreamError(err error) bool {
 	// 其余(传输 reset/EOF/timeout、408/429/5xx、流内 error 事件如 anthropic
 	// overloaded_error 等)一律视为瞬时,允许重试。
 	return true
+}
+
+// isUnreachableEndpointError 识别「模型端点根本连不上」的网络错误：DNS 解析失败、
+// 连接被拒、dial 超时。这类错误重试没有意义——沙箱出网断了，重放同一请求只会把
+// 退避时间叠加成用户眼里的“卡死”，还白白消耗任务时长。
+func isUnreachableEndpointError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"dial tcp",
+		"i/o timeout",
+		"no such host",
+		"connection refused",
+		"network is unreachable",
+		"tls handshake timeout",
+		"connect: network",
+	} {
+		if strings.Contains(s, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// wrapUnreachableEndpoint 把底层网络错误包成一句可操作的中文提示；非网络错误原样返回。
+// 提示里点名「沙箱出网」而不是「模型故障」，避免把环境问题误判成 API/密钥问题。
+func wrapUnreachableEndpoint(err error) error {
+	if !isUnreachableEndpointError(err) {
+		return err
+	}
+	return fmt.Errorf("模型端点不可达（沙箱出网异常，请先检查 WSL 网络后再重试）：%w", err)
 }
 
 // CompactionWindow mirrors current()'s precedence so the context window always

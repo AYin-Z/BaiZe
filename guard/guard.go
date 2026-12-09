@@ -263,20 +263,20 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 				return res
 			}
 		}
-		if !g.strictDenyEscalation {
-			if tier := ClassifyAction(ev.ToolName, ev.Input); tier <= TierA1 {
-				if matched && dec.Action == "ask" {
-					return g.askWithDecision(ctx, ev, dec)
-				}
-				g.record(ev.ToolName, "allow",
-					"低风险只读/探测调用（"+tier.String()+"）不升级审批；deny 约束由提示词与拦截规则约束", "")
-				return hook.Result{}
+		tier := ClassifyAction(ev.ToolName, ev.Input)
+		if !g.strictDenyEscalation && tier <= TierA1 {
+			if matched && dec.Action == "ask" {
+				return g.askWithDecision(ctx, ev, dec)
 			}
+			g.record(ev.ToolName, "allow",
+				"低风险只读/探测调用（"+tier.String()+"）不升级审批；deny 约束由提示词与拦截规则约束", "")
+			return hook.Result{}
 		}
 		return g.askWithDecision(ctx, ev, intercept.Decision{
 			Action:   "ask",
 			RuleName: "任务禁止类操作约束",
-			Message:  "本任务声明了禁止类操作约束，请人工确认本次调用是否越过约束边界",
+			Message: "本任务声明了禁止类操作约束，本次调用被判定为 " + tier.String() +
+				"（有状态写入或更高风险），请确认是否越过约束边界；确认后仅本次执行。",
 		})
 	}
 	return g.ruleTail(ctx, ev)
