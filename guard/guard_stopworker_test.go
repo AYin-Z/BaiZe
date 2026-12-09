@@ -1,4 +1,4 @@
-package guard
+﻿package guard
 
 import (
 	"context"
@@ -64,7 +64,7 @@ func TestGuardDenyStopWorkerCancelsWork(t *testing.T) {
 	// A deny rule on the Bash tool with StopWorker on.
 	rule, err := d.CreateInterceptRule(
 		"test-stop-worker-e2e", "tool_name", "string", "Bash",
-		"deny", "deny 熔断 e2e", 1, true, false, 0, "deny", true, "")
+		"deny", "deny 熔断 e2e", 1, true, false, 0, "deny", true, "enforce")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package guard
+﻿package guard
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func TestGuardSkillContentDenyBlocked(t *testing.T) {
 	// 一条 tool_input deny 规则，命中正文里的「DROP TABLE users」。
 	rule, err := d.CreateInterceptRule(
 		"test-skill-content-deny", "tool_input", "string", "DROP TABLE users",
-		"deny", "skill 正文含删库", 1, true, false, 0, "deny", false, "")
+		"deny", "skill 正文含删库", 1, true, false, 0, "deny", false, "enforce")
 	if err != nil {
 		t.Fatal(err)
 	}

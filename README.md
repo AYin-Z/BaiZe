@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 <img src="baize-logo.png" alt="白泽 BaiZe Logo" width="220" />
 
@@ -425,7 +425,7 @@ mkdir -p server/webui/dist
 # 3) 拷进内嵌目录
 cp -r web/out/. server/webui/dist
 # 4) 编译（-tags embedui 才内嵌前端）
-CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
+CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/baize
 ./start.sh
 ```
 
@@ -595,7 +595,7 @@ go test ./agent/ ./server/ ./db/ ...
 cd web && npm ci && npm run build
 
 # 端到端
-go build -tags embedui -o artex ./cmd/artex && ./start.sh
+go build -tags embedui -o artex ./cmd/baize && ./start.sh
 ```
 
 ### 开发指南

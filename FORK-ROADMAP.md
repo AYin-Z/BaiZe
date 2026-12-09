@@ -1,4 +1,4 @@
-# BaiZe 二开路线图（Fork Roadmap）
+﻿# BaiZe 二开路线图（Fork Roadmap）
 
 > 本文件记录本地 fork 的改进方向与优先级。每条包含：现状 / 证据 / 方案 / 验收标准。
 > 生成时间：2026-12-04。对应本地沙箱部署见 `C:\Users\liwei\BaiZe\部署说明.md`。
@@ -15,13 +15,13 @@
 |---|---|---|---|
 | 1 | 有 `deny` 约束时**每次**工具调用都转人工审批 | `guard/guard.go` 分支 2 | 任务不可用；设置页无效 |
 | 2 | Fence 在自然语言约束下不激活 | `guard/fence.go` + `task_constraints.match/pattern` | 退化到问题 1 |
-| 3 | `build.sh` 指向不存在的 `./cmd/artex` | `build.sh:224` | 官方构建脚本不可用 |
-| 4 | `guard` 两个测试 fixture 的 `mode` 违反 DB check | `guard/*_test.go` | 干净库上测试红 |
+| 3 | `build.sh` 等 9 处指向不存在的 `./cmd/artex` | `build.sh` / `install.sh` / `update.sh` / `dev.sh` / README | ✅ 已修：统一改为 `./cmd/baize` |
+| 4 | `guard` 两个测试 fixture 的 `mode` 违反 DB check | `guard/*_test.go` | ✅ 已修：fixture 传 `enforce` |
 | 5 | 命名不一致：module/二进制/环境变量仍是 ARTEX | 全仓 | 二开认知成本、发布物混淆 |
 
 ---
 
-## 1. P0 · 审批噪音（已完成，待提交）
+## 1. P0 · 审批噪音（已完成）
 
 **现象**：worker 每次工具调用（含 `WebFetch`、`ls`、`curl`）都弹人工审批。实测一次任务产生 196 条 allowed、其中 120 条是 WebFetch。
 

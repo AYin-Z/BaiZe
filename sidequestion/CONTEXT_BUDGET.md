@@ -1,4 +1,4 @@
-# 旁路长对话与上下文预算
+﻿# 旁路长对话与上下文预算
 
 2026-09-11 修复。原实现将请求 JSON 的字符数直接视为 token，并继承主任务的 32K 输出预留，因此 HTML、JS 和工具结果较多时会提前拒绝正常旁路问题。
 
@@ -58,7 +58,7 @@ POST 先接纳并返回请求，准备与压缩在后台执行，不持有准入
 
 ```sh
 go test -race ./sidequestion ./db ./server -run 'TestSide|TestCheckpoint|TestSnapshot|TestBuildRequest|TestService|TestMainSide|TestTaskArchive' -count=1
-go build ./cmd/artex
+go build ./cmd/baize
 npx tsc --noEmit
 npm run build -- --webpack
 ```
